@@ -1,6 +1,8 @@
 ---
 title: "2. Model Fitting"
-format: html
+format:
+  pdf:
+    toc: true
 execute:
   echo: false      # hide code
   warning: false    # hide warnings
@@ -12,153 +14,123 @@ execute:
 knitr::opts_chunk$set(results = "hide")
 library(dplyr)
 library(ggplot2)
-library(sdmTMB) # pak::pak('sdmTMB/sdmTMB@project2')
+library(sdmTMB)
 library(sf)
 
 source(here::here("R", "00-settings.R"))
-source(here::here("R/functions.R"))
+source(here::here("R", "functions.R"))
 
-##@TODO: region has a reserved meaning for DSAF reporting aggregation (see split-cell area accounting in 01-data-prep.qmd) — never add it as a model covariate, or split cells will get artificially discontinuous density
-# add: stopifnot(!"region" %in% attr(terms(formula), "term.labels")) check somewhere
-
-#@TODO - worth making it easier to sub in different covariate data
+# See `01-data-prep.R` for attaching different covariates
 
 dog <- readRDS(file.path(model_input_dir, "dogfish.rds"))
-prediction_grid <- readRDS(file.path(model_input_dir, "prediction-grid.rds")) |>
-  filter(year <= 2040)
-cell_polygons <- readRDS(file = file.path(model_input_dir, "wcvi-cell-polygons.rds"))
+grid_covariates <- readRDS(file.path(model_input_dir, "grid-covariates.rds"))
+data_sources <- check_data_sources(dog = dog, grid_covariates = grid_covariates) #@todo: I think this function would need revision.
+# Geometry only (cell x region); not re-saved by 01, so read the grid it used
+grid <- readRDS(file.path(data_gen_dir, data_sources$grid))
+
+# Surveys to model.
+# In this case, the dogfish example has only 1 survey region so this is redundant
+surveys_use <- "SYN WCVI"
+# surveys_use <- c("SYN WCVI", "SYN QCS", "SYN HS", "SYN WCHG")  # all BC synoptic; set sets_file in 01 to dogfish-survey-sets.rds and use a grid covering these surveys
+
+# * droplevels() so a survey_abbrev term would not get levels with no data.
+# * Filter before scaling so the means/SDs come from the data that are fitted.
+#   Any newdata must be scaled with these same means/SDs, taken from fit$data (see the prediction grids below and in 03).
+dog <- dog |>
+  filter(survey_abbrev %in% surveys_use) |>
+  droplevels() |>
+  mutate(
+    log_depth_scaled = (log_depth - mean(log_depth)) / sd(log_depth),
+    bottom_temp_scaled = (bottom_temp - mean(bottom_temp)) / sd(bottom_temp)
+  )
 
 ```
 
-### 2. Fit species distribution model using sdmTMB
+### 2. Fit species distribution model using sdmTMB {#fit-models}
 
 * Fit species distribution model to model dogfish catch rates as a function of depth and bottom temperature
 
 * Autoregressive models to allow for forecasting
 
 ```{r}
+#| include: false
+#@todo - clean up models and maybe follow cod workflow more closely; maybe switch to larger surveyjoin dataset?
+# small dataset likely requires building up from simple model
 dog_mesh <- make_mesh(data = dog, xy_cols = c("X", "Y"), cutoff = 10) # can make smaller later
 
 missing_years <- min(dog$year):max(dog$year)
 
-fit_dgg_rw <-
-  sdmTMB(
-    formula = catch_weight ~ 1 + poly(log_depth, 2) + poly(bottom_temp, 2),
-    offset = log(dog$area_swept),
+if (FALSE) {
+  fit_dln_ar1 <-
+    sdmTMB(
+      formula = catch_weight ~ 1 + poly(log_depth_scaled, 2, raw = TRUE) + poly(bottom_temp_scaled, 2, raw = TRUE),
+      offset = log(dog$area_swept),
+      family = delta_lognormal(type = "poisson-link"),
+      data = dog,
+      mesh = dog_mesh,
+      spatial = "on",
+      spatiotemporal = "ar1",
+      time = "year",
+      # time_varying = ~ 1, # @todo: likely requires a prior on sigma_V
+      # time_varying_type = "rw",
+      extra_time = missing_years,
+      anisotropy = FALSE, # @todo: test TRUE later
+      share_range = TRUE, # @todo: test FALSE later
+      control = sdmTMBcontrol(collapse_spatial_variance = TRUE),
+      silent = FALSE
+    )
+  meep()
+  sanity(fit_dln_ar1)
+  structure(fit_dln_ar1, data_sources = data_sources) |> saveRDS(file.path(fit_dir, "dogfish-dln-ar1.rds"))
+
+  fit_dln_rw <- update(fit_dln_ar1, spatiotemporal = "rw")
+  sanity(fit_dln_rw)
+  structure(fit_dln_rw, data_sources = data_sources) |> saveRDS(file.path(fit_dir, "dogfish-dln-rw.rds"))
+
+  # fit_dgg_ar1 <- update(fit_dln_ar1, family = delta_gengamma(type = "poisson-link"))
+  # sanity(fit_dgg_ar1) # failed, Q estimation and ln_phi
+  # fit_dgg_ar1 |> saveRDS(file.path(fit_dir, "dogfish-dgg-ar1.rds"))
+
+  fit_dgg_rw <- update(fit_dln_ar1,
     family = delta_gengamma(type = "poisson-link"),
-    data = dog,
-    mesh = dog_mesh,
-    spatial = "on",
-    spatiotemporal = "rw",
-    time = "year",
-    extra_time = missing_years,
-    control = sdmTMBcontrol(collapse_spatial_variance = TRUE),
-    silent = FALSE
+    spatiotemporal = "rw"
   )
-meep()
-fit_dgg_rw |> saveRDS(file.path(fit_dir, "dogfish-dgg-rw.rds"))
+  sanity(fit_dgg_rw) # gengamma Q ~ -0.57
+  structure(fit_dgg_rw, data_sources = data_sources) |> saveRDS(file.path(fit_dir, "dogfish-dgg-rw.rds"))
 
-
-# Have two types of models so I can make sure code works with one or two linear predictors
-fit_tw <-
-  sdmTMB(
-    formula = catch_weight ~ 1 + poly(log_depth, 2) + poly(bottom_temp, 2),
-    offset = log(dog$area_swept), # include as smoother later?
+  # Include tweedie so we can have a single linear predictor test
+  # @todo, could be worth it to include an HBLL example
+  fit_tw_ar1 <- update(fit_dln_ar1,
     family = tweedie(link = "log"),
-    data = dog,
-    mesh = dog_mesh,
-    spatial = "on",
-    spatiotemporal = "rw",
-    time = "year",
-    extra_time = missing_years,
-    control = sdmTMBcontrol(collapse_spatial_variance = TRUE),
-    silent = FALSE
+    spatial = "on", # need to restate because delta model provides vector of length 2
+    spatiotemporal = "ar1" # need to restate because delta model provides vector of length 2)
   )
-fit_tw
+  sanity(fit_tw_ar1)
+  structure(fit_tw_ar1, data_sources = data_sources) |> saveRDS(file.path(fit_dir, "dogfish-tw-ar1.rds"))
+}
 
-fit_ln <-
-  sdmTMB(
-    formula = catch_weight ~ 1 + poly(log_depth, 2) + poly(bottom_temp, 2),
-    offset = log(dog$area_swept), # include as smoother later?
-    family = delta_lognormal(type = "poisson-link"),
-    data = dog,
-    mesh = dog_mesh,
-    spatial = "on",
-    spatiotemporal = "rw",
-    time = "year",
-    extra_time = missing_years,
-    control = sdmTMBcontrol(collapse_spatial_variance = TRUE),
-    silent = FALSE
-  )
-
-sanity(fit_ln)
-
-fit_ln_tv <- local(
-  update(
-    fit_ln, time_varying = ~ 1, time_varying_type = "rw"
-  )
-)
-
-fit_dgg <- local(
-  update(
-    fit_ln, family = delta_gengamma(type = "poisson-link")
-  )
-)
-
-fit_ln_tv
-sanity(fit_ln_tv)
-
-fit_ln_tv <- local(
-  update(
-    fit_ln, time_varying = ~ 1, time_varying_type = "rw"
-  )
-)
-
-fit_dgg_tv <-
-  sdmTMB(
-    formula = catch_weight ~ 1 + poly(log_depth, 2) + poly(bottom_temp, 2),
-    offset = log(dog$area_swept),
-    family = delta_gengamma(type = "poisson-link"),
-    data = dog,
-    mesh = dog_mesh,
-    spatial = "on",
-    spatiotemporal = "rw",
-    time = "year",
-    time_varying = ~ 1,
-    time_varying_type = "rw",
-    extra_time = missing_years,
-    control = sdmTMBcontrol(collapse_spatial_variance = TRUE),
-    silent = FALSE
-  )
-
-meep()
+fit_dln_ar1 <- readRDS(file.path(fit_dir, "dogfish-dln-ar1.rds"))
+fit_dln_rw <- readRDS(file.path(fit_dir, "dogfish-dln-rw.rds"))
+fit_dgg_rw <- readRDS(file.path(fit_dir, "dogfish-dgg-rw.rds"))
+fit_tw_ar1 <- readRDS(file.path(fit_dir, "dogfish-tw-ar1.rds"))
 
 ```
 
 ```{r}
-AIC(fit_tw, fit_ln, fit_dgg_rw, fit_ln_tv, fit_dgg_tv) |>
-  arrange(AIC)
+AIC(fit_dln_ar1, fit_dln_rw, fit_dgg_rw, fit_tw_ar1) |>
+  arrange(AIC) |>
+  mutate(dAIC = AIC - min(AIC))
 ```
 
-```{r}
-# TEMPORARY - save two models one vs two linear predictor
-fit_tw |> saveRDS(file.path(fit_dir, "dogfish-tweedie.rds"))
-fit_ln_tv |> saveRDS(file.path(fit_dir, "dogfish-ln-tv.rds"))
-fit_dgg |> saveRDS(file.path(fit_dir, "dogfish-dgg.rds"))
-fit_dgg_tv |> saveRDS(file.path(fit_dir, "dogfish-dgg-tv.rds"))
-fit_dgg_rw |> saveRDS(file.path(fit_dir, "dogfish-dgg-rw.rds"))
+### 1b. Todo: model diagnostics {#diagnostics}
 
-```
-
-
-### 1b. Todo: model diagnostics
+TODO: Port some code over from cod
 
 ```{r}
 # Temporary load models so I don't have to run above model fits to look at diagnostics
 # fit <- readRDS(file.path(fit_dir, "dogfish-tweedie.rds"))
-fit <- readRDS(file.path(fit_dir, "dogfish-dgg-rw.rds"))
-
-# @Note: missing years/alternating years/seesaw - from what I saw in power analysis, could this be a problem here? see note in diagnostics section of @R/02-fit-model.qmd
+# fit <- readRDS(file.path(fit_dir, "dogfish-dgg-rw.rds"))
+fit <- readRDS(file.path(fit_dir, "dogfish-dln-ar1.rds")) # use this model for the demo script because the spatial field did NOT collapse
 ```
 
 * see forthcoming ICES working group diagnostics output
@@ -166,50 +138,97 @@ fit <- readRDS(file.path(fit_dir, "dogfish-dgg-rw.rds"))
 * Should this also include the seesaw index ACF moving window and max biennial oscillation worth including in this? especially when we consider integrating multiple surveys? Or when we have surveys with biennial sampling? I guess I'm thinking this because of our interest in estimating trends in the indicators and I haven't wrapped my head around waht getting it wrong at this stage would mean for them.
 
 ```{r}
-# @TODO: make this work for the single linear predictor models as well
-# - don't feel like doing this right now, want to get to indicators
-dog$resid <- residuals(fit, type = "mle-mvn", model = 2)
-# note: NA residuals are when catch_weight = 0 (i.e., binomial part of the model)
+# Simulation-based (DHARMa) residuals on the combined response, so zeros and
+# both delta components are checked together; also works for single-predictor
+# families (e.g. Tweedie)
+s <- simulate(fit, nsim = 300, type = "mle-mvn")
+r <- dharma_residuals(s, fit, return_DHARMa = TRUE)
+plot(r)
 
-ggplot(dog, aes(log_depth, resid)) +
-  geom_hline(yintercept = 0, colour = "grey50") +
-  geom_point()
+# Functional form: no trend should be seen across each covariate
+DHARMa::plotResiduals(r, form = dog$log_depth, xlab = "log(depth)")
+DHARMa::plotResiduals(r, form = dog$bottom_temp, xlab = "Bottom temperature")
 
-ggplot(dog, aes(bottom_temp, resid)) +
-  geom_hline(yintercept = 0, colour = "grey50") +
-  geom_point()
+# Remaining spatial structure; should look like noise given the AR1 fields.
+# qnorm() puts the uniform DHARMa residuals on a normal scale centred on 0
+# (clamped to avoid Inf when an observation is beyond all simulations)
+dog$resid <- qnorm(pmin(pmax(r$scaledResiduals, 1 / 1000), 1 - 1 / 1000))
 
 ggplot(dog, aes(X, Y, colour = resid)) +
   facet_wrap(~ year) +
-  geom_point() +
+  geom_point(size = 0.8) +
   coord_fixed() +
-  scale_colour_gradient2(na.value="grey") +
+  scale_colour_gradient2() +
   ggtitle("Spatial residuals")
-
-s <- simulate(fit, nsim = 300, type = "mle-mvn")
-dharma_residuals(s, fit)
 
 ```
 
 ```{r}
-visreg_delta(fit, xvar = "log_depth", model = 1, scale = "response")
-visreg_delta(fit, xvar = "log_depth", model = 2, scale = "response")
+# Full model (combined) response surface - of temperature and depth
+depth_seq <- seq(min(dog$log_depth), max(dog$log_depth), length.out = 100)
+temp_seq <- seq(min(dog$bottom_temp), max(dog$bottom_temp), length.out = 100)
 
-visreg_delta(fit, xvar = "bottom_temp", model = 1, scale = "response")
-visreg_delta(fit, xvar = "bottom_temp", model = 2, scale = "response")
+# X, Y, year are required columns but don't affect est below - re_form/re_form_iid
+# = NA drop the spatial and spatiotemporal fields, and the fixed-effect formula
+# doesn't use X, Y, or year, so any in-range values here give the same result
+full_grid <- expand.grid(log_depth = depth_seq, bottom_temp = temp_seq) |>
+  mutate(
+    log_depth_scaled = (log_depth - mean(fit$data$log_depth)) / sd(fit$data$log_depth),
+    bottom_temp_scaled = (bottom_temp - mean(fit$data$bottom_temp)) / sd(fit$data$bottom_temp),
+    X = median(dog$X), Y = median(dog$Y), year = min(dog$year)
+  )
+
+full_grid$est <- predict(
+  fit,
+  newdata = full_grid,
+  type = "response",
+  re_form = NA, # fixed effects only
+  re_form_iid = NA, # no random intercepts so this doesn't matter
+  offset = rep(0, nrow(full_grid))
+)$est
+
+ggplot(full_grid, aes(log_depth, bottom_temp)) +
+  geom_raster(aes(fill = est)) +
+  geom_contour(aes(z = est), colour = "grey20", alpha = 0.3) +
+  scale_fill_viridis_c() +
+  labs(fill = "catch_weight", title = "Full (combined) model response surface")
 ```
 
-#### Mapping predictions (historical data)
+#### Mapping predictions (historical data) {#map-predictions}
 ```{r predict}
 historical_years <- min(dog$year):max(dog$year)
 
+# Prediction grid for the fitted years. Built here rather than in 01 because it
+# depends on the model
+prediction_grid <- grid |>
+  sf::st_drop_geometry() |>
+  # survey grid is cell x region; grid_covariates is cell x year (both halves of a split
+  # cell share the per-cell covariates), hence many-to-many.
+  left_join(grid_covariates, by = c("cell", "X", "Y"), relationship = "many-to-many") |>
+  filter(year %in% historical_years) |>
+  mutate(
+    # Factors in the model (e.g., survey, vessel, gear, season, ...) need a column here too.
+    # Fix each at one level, and use the fit's levels so they match the model.
+    # The levels you choose set what the predictions mean,
+    # e.g. density as caught by survey X in season Y.
+    # vessel = factor("<vessel>", levels = levels(fit$data$vessel)), # example of including vessel
+    # season = factor("Summer", levels = levels(fit$data$season)), # example of including season
+    log_depth_scaled = (log_depth - mean(fit$data$log_depth)) / sd(fit$data$log_depth), # the covariates are scaled with the fit's means/SDs
+    bottom_temp_scaled = (bottom_temp - mean(fit$data$bottom_temp)) / sd(fit$data$bottom_temp)
+  ) |>
+  tidyr::drop_na(any_of(unlist(purrr::map(fit$formula, all.vars)))) # rows are dropped only where a covariate the model uses is missing
+
 predictions <- predict(
   fit,
-  newdata = prediction_grid |> filter(year %in% historical_years),
-  type = "response"
+  newdata = prediction_grid,
+  type = "response",
+  offset = 0
 )
 
-pred_poly <- left_join(cell_polygons, predictions)
+# Cells with a missing covariate have no prediction, so inner_join leaves them out
+pred_poly <- grid |>
+  select(cell, region) |>
+  inner_join(select(predictions, -X, -Y), by = c("cell", "region"))
 
 # Some visual checks -----------------------------------------------------------
 # Also useful diagnostic to see if NA values make sense - wrt to where we are truly missing covariate data
@@ -220,48 +239,33 @@ ggplot(pred_poly) +
   ggtitle("Predicted distribution of Pacific Spiny Dogfish (WCVI)")
 # ggtitle("Predicted distribution") # TODO add species name
 
+# Fields dropped by `collapse_spatial_variance` have no column (e.g. in
+# fit_dln_ar1 only the positive component keeps omega), so select whichever are
+# present.
+pred_poly |>
+  filter(year == max(year)) |> # omega is constant, so only one year needed
+  tidyr::pivot_longer(matches("^omega_s"), names_to = "component") |>
+  ggplot() +
+  geom_sf(aes(fill = value), colour = NA) +
+  scale_fill_gradient2() +
+  facet_wrap(~component) +
+  ggtitle("Spatial random field (link scale)")
 
-# @TODO: these plots are a lot, improve their layout, maybe just subset some years, not sure
-plot_field(pred_poly, fit, "omega_s", "Spatial random field")
-plot_field(pred_poly, fit, "epsilon_st", "Spatiotemporal random field")
+pred_poly |>
+  filter(year %in% seq(min(historical_years), max(historical_years), by = 4)) |>
+  tidyr::pivot_longer(matches("^epsilon_st"), names_to = "component") |>
+  ggplot() +
+  geom_sf(aes(fill = value), colour = NA) +
+  scale_fill_gradient2() +
+  facet_grid(component ~ year) +
+  ggtitle("Spatiotemporal random fields (link scale)")
 
 ```
 
 
 # Forecasting
 
-* Note - this is not necessary for running R/03-get-shift-indicators.qmd
+* Forecasts are made in `R/03-get-shift-indicators.qmd`, which builds the
+  prediction grid for the forecast years from the same `grid` + `grid_covariates`.
 
-* Maybe we want to look at forecast diagnostics here?
-
-* Are we doing some hindcasting here?
-
-```{r}
-# Temporary load models so I don't have to run above model fits to look at diagnostics
-# fit <- readRDS(file.path(fit_dir, "dogfish-tweedie.rds"))
-# fit <- readRDS(file.path(fit_dir, "dogfish-ln-tv.rds"))
-fit <- readRDS(file.path(fit_dir, "dogfish-dgg-rw.rds"))
-```
-
-
-```{r}
-out <- project(fit, newdata = prediction_grid, nsim = 200, offset = rep(0, nrow(prediction_grid))) # values in link space
-
-glimpse(out)
-
-# @hack to deal with returning of each delta model estimate
-if (fit$family$delta) out$est <- fit$family[[1]]$linkinv(out$est1) * fit$family[[2]]$linkinv(out$est2)
-
-est_mean <- apply(out$est, 1, mean) # summarize however you'd like
-est_se <- apply(out$est, 1, sd)
-
-# visualize:
-prediction_grid$est_mean <- est_mean
-ggplot(subset(prediction_grid, year > 2021), aes(X, Y, fill = log(est_mean))) +
-  geom_raster() +
-  facet_wrap(~year) +
-  coord_fixed() +
-  scale_fill_viridis_c() +
-  ggtitle("Projection simulation (mean)")
-
-```
+* Maybe we want to look at forecast diagnostics here? E.g., LFO?
