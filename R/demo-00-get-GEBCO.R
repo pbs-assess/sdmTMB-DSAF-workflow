@@ -16,7 +16,7 @@ output_filepath <- file.path(data_raw_dir, "gebco-depth.nc")
 # https://www.gebco.net/data-products/gridded-bathymetry-data (OPeNDAP section)
 #
 # (A packaged version with bbox-coverage checks lives in download_gebco() in
-# NCAM/analysis/spatial_model/R/covariate_download_helpers.R, in the NCAM
+# NCAM/analysis/spatial_model/download-GEBCO.R, in the NCAM
 # project.)
 
 gebco_url <- "https://dap.ceda.ac.uk/thredds/dodsC/bodc/gebco/global/gebco_2026/ice_surface_elevation/netcdf/GEBCO_2026.nc"

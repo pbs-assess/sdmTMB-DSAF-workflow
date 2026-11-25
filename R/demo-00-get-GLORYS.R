@@ -110,7 +110,7 @@ end_date   <- format(min(Sys.Date(), layer_end), "%Y-%m-%d")
 # This downloads everything in one file and skips if it already exists; to
 # add new months later, delete the file and re-run. (For one-file-per-year
 # downloads that only fetch missing years, see download_glorys() in
-# NCAM/analysis/spatial_model/R/covariate_download_helpers.R, in the NCAM
+# NCAM/analysis/spatial_model/download-GLORYS-bottomT.R, in the NCAM
 # project)
 if (!file.exists(output_filepath)) {
   bottom_temp <- cms_download_subset(
