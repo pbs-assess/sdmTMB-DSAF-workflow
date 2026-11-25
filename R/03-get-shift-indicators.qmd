@@ -1,14 +1,7 @@
 ---
 title: "3. Shift Indicators"
-format:
-  pdf:
-    code-overflow: wrap
-    include-in-header:
-      text: |
-        \usepackage{fvextra}
-        \fvset{breaklines,breakanywhere}
 execute:
-  echo: false     # hide code
+  echo: true      # code shown, collapsed (code-fold in _quarto.yml)
   warning: false  # hide warnings
   message: false  # hide messages
 ---
@@ -34,121 +27,109 @@ model_name <- "dogfish-dgg-rw"
 # model_name <- "dogfish-tweedie"
 fit_path <- file.path(fit_dir, paste0(model_name, ".rds"))
 fit <- readRDS(fit_path)
-remind_model_info(fit)
+fit
 
-prediction_grid <- readRDS(file.path(model_input_dir, "prediction-grid.rds")) |>
-  filter(year <= 2040)
-cell_polygons <- readRDS(file.path(model_input_dir, "wcvi-cell-polygons.rds"))
+grid_covariates <- readRDS(file.path(model_input_dir, "grid-covariates.rds"))
+check_data_sources(fit = fit, grid_covariates = grid_covariates)
+grid <- readRDS(file.path(data_gen_dir, "syn-wcvi-grid.rds")) # from demo-00-get-survey-grid.R
 
-# Multiple regions not required to work
-region_polys_path <- file.path(data_raw_dir, "wcvi-region-polygons", "wcvi-region-polygons.shp")
-region_polys <- if (file.exists(region_polys_path)) {
-  sf::st_read(region_polys_path, quiet = TRUE)
-} else {
-  cli::cli_warn("Region polygon shapefile not found at {.file {region_polys_path}}; skipping region overlays.")
-  NULL
+forecast_end_year <- 2040 # maximum projection horizon (if covariate data available)
+
+# grid is cell x region; grid_covariates is cell x year, extracted once per
+# whole cell, so both halves of a split cell share covariates but keep their own
+# `area` (hence many-to-many). Covariates are scaled with the fit's means/SDs
+# (see 02), and rows are dropped only where a covariate the model uses is
+# missing.
+prediction_grid <- grid |>
+  sf::st_drop_geometry() |>
+  left_join(grid_covariates, by = c("cell", "X", "Y"), relationship = "many-to-many") |>
+  filter(year >= min(fit$data$year), year <= forecast_end_year) |>
+  mutate(
+    # Non-spatial factors: same pattern and levels as the predict chunk in 02
+    # (survey_abbrev is only an example). A season level should match
+    # predict_month (01).
+    survey_abbrev = factor("SYN WCVI", levels = levels(fit$data$survey_abbrev)),
+    log_depth_scaled = (log_depth - mean(fit$data$log_depth)) / sd(fit$data$log_depth),
+    bottom_temp_scaled = (bottom_temp - mean(fit$data$bottom_temp)) / sd(fit$data$bottom_temp)
+  ) |>
+  tidyr::drop_na(any_of(unlist(purrr::map(fit$formula, all.vars))))
+
+# Years with a missing covariate are dropped above, so a covariate product that
+# ends early (e.g. a reanalysis rather than a projection) truncates the forecast
+if (max(prediction_grid$year) < forecast_end_year) {
+  cli::cli_warn("Covariates end in {max(prediction_grid$year)}; projections stop there, not at {.code forecast_end_year} = {forecast_end_year}.")
 }
+
+# Region outlines for map overlays, dissolved from the grid so they follow the
+# grid's edge (not the full management-unit boundary). Indicators use the
+# `region` key already in the grid.
+region_polys <- grid |>
+  group_by(region) |>
+  summarise(.groups = "drop")
 
 ```
 
-Three objects feed `02-fit-model.qmd` and `03-get-shift-indicators.qmd`. All are
-built in `01-data-prep.qmd` and cached to disk so downstream scripts can
-`readRDS()`/`st_read()` them.
+The grid is one set of cells held in two tables, joined by key. Only `grid`
+has geometry; everything else is a plain data.frame joined back to it for maps.
 
-**1. `fit` - sdmTMB model output**
+| object            | what it is                                                   | made by                    | key                    |
+|-------------------|--------------------------------------------------------------|----------------------------|------------------------|
+| `grid`            | cell geometry: `cell`, `region`, `X`, `Y`, `area`, `geometry` (sf) | `demo-00-get-survey-grid.R` | `cell` x `region`      |
+| `grid_covariates` | raw covariates: `X`, `Y`, `depth_m`, `log_depth`, `bottom_temp` | `01-data-prep.R`           | `cell` x `year`        |
+| `prediction_grid` | `newdata` for `predict()`/`project()`: the two joined, years filtered, covariates scaled with the fit's means/SDs | here (and 02 for the fitted years) | `cell` x `region` x `year` |
 
-* This is something that should be able to be recalculated from the data
-inputs because reloading `sdmTMB` objects built with older versions of `sdmTMB`
-break
+* A cell straddling a region boundary has one row per region in `grid`, each
+with its own `area` (used to weight the indicators), sharing the parent `cell`
+id and one `X`/`Y` (the centroid of the whole cell). Its covariates are
+extracted once at that centroid, so `grid_covariates` is keyed by `cell` only.
 
-* Note - the script below assumes that the model was not fit with projections and
-that instead, projections are done here using `project()`. This could be adjusted.
+* `prediction_grid` is built here, not in 01, because it depends on the model:
+the year range, the scaling, which covariates must be non-missing, and the
+reference level of any factor (e.g. `survey_abbrev`, season). Factors held at
+one reference level keep the grid one row per `cell` x `region` x `year`. If
+season (for example) is only an intercept, the choice doesn't change the
+distribution-shape indicators (only total abundance and area efficiency
+scale). If season has its own spatial field (SVC) or interacts with other
+covariates, the chosen season is the distribution being described.
 
+* The grid can be historical-only (no years after the last fitted year); see
+`sim-draws` below.
 
-**2. `prediction_grid` — plain data.frame, no geometry**
+* `fit` should be refittable from the inputs: `sdmTMB` objects saved under an
+older `sdmTMB` version can fail to reload. The script assumes the model was not
+fit with forecast years; projections are done here with `project()`.
 
 ```{r}
 #| results: markup
 head(prediction_grid)
 ```
 
-One row per `cell` x `region` x `year`. This is the `newdata` passed to
-`predict()`/`simulate()`/`project()`, so it carries covariates.
-All covariates that are in the model should be in this grid.
-Rows with missing/infinite depth or missing covariate (temperature) are dropped
-upstream, so `NA` covariates shouldn't appear here.
-
-*Minimum required* — every `newdata` grid needs these regardless of model
-(key, coordinates, area weighting, and the time index):
-
-| column   | type    | notes                                            |
-|----------|---------|--------------------------------------------------|
-| `cell`   | numeric | grid cell id (raster cell number)                |
-| `region` | chr     | `"WCVI N"` / `"WCVI S"`                          |
-| `X`, `Y` | numeric | cell centroid, km, UTM 9N                        |
-| `area`   | numeric | cell area, km² (recalculated for split cells)    |
-| `year`   | int     | survey year or forecast year                     |
-
-*Model-specific covariates* — depend on the fitted formula, included here
-because this model uses depth and bottom temperature:
-
-| column          | type    | notes                                                 |
-|-----------------|---------|-------------------------------------------------------|
-| `survey_abbrev` | factor  | survey id for each grid cell (not actually used here) |
-| `depth_m`       | numeric | bottom depth, m                                       |
-| `log_depth`     | numeric | `log(depth_m)`                                        |
-| `bottom_temp`   | numeric | bottom temperature covariate, °C                      |
-
-For example in the dogfish demo:
-
-
-**3. `cell_polygons` — sf object, one row per cell x region**
-```{r}
-#| results: markup
-cell_polygons |> head()
-```
-
-* I think this is useful for plotting because we can use `sf` ggplot2 methods
-
-* Same key/covariate columns as `prediction_grid` minus the per-year fields
-(`year`, `bottom_temp`), plus the polygon `geometry`. This is what you
-`left_join()` predictions back onto for mapping (see `pred_poly` in
-`02-fit-model.qmd`).
-
-| column          | type       | notes                                           |
-|-----------------|------------|-------------------------------------------------|
-| `cell`          | numeric    | grid cell id                                    |
-| `region`        | chr        | region names                                    |
-| `survey_abbrev` | factor     | survey names                                    |
-| `area`          | numeric    | cell area, km²                                  |
-| `geometry`      | POLYGON sf | cell footprint, CRS UTM, but could be different |
-
-3,520 rows.
-
-**4. `region_polys` — sf object, one row per region**
+**`region_polys` — sf object, one row per region**
 
 ```{r}
 #| results: markup
 region_polys
 ```
 
-The two N/S polygons from a shapefile used to split the WCVI grid (built by
-`R/make-wcvi-region-polygons.R`).
-Used for overlay in maps (`geom_sf`) and to derive region boundary lines,
-not for per-cell joins.
-Was used in `R/01-data-prep.R` to split the 'all' grid into regions.
+Region outlines dissolved from `grid` (`group_by(region) |>
+summarise()`), used only for map overlays (`region_layer`), not for per-cell
+joins: indicators use the `region` key already in the grid. Because they come
+from the grid, they trace the grid's edge rather than the full management-unit
+boundary (e.g. a NAFO division extending onto land or past the survey
+footprint), and there is no separate shapefile to keep in sync. The regions
+themselves are assigned in the grid script (`demo-00-get-survey-grid.R`); in
+the dogfish demo they are two toy N/S rectangles splitting the WCVI grid
+(`R/make-wcvi-region-polygons.R`).
 
-| column     | type       | notes                                |
-|------------|------------|--------------------------------------|
-| `region`   | chr        | region name                          |
-| `geometry` | POLYGON sf | buffered bounding rectangle, UTM 9N  |
+| column     | type       | notes                                                   |
+|------------|------------|---------------------------------------------------------|
+| `region`   | chr        | `region` values in the grid (e.g. `"3Ps"`)              |
+| `geometry` | POLYGON sf | dissolved grid cells, grid CRS                          |
 
 
-### Data preparation
+### Data preparation {#data-preparation}
 ```{r}
-# Get line segments for region borders to declutter plots downstream
-region_borders <- get_region_borders(region_polys)
-region_layer <- if (!is.null(region_polys)) geom_sf(data = region_polys, fill = NA, linewidth = 0.5)
+region_layer <- geom_sf(data = region_polys, fill = NA, linewidth = 0.5)
 
 last_historical_year <- max(fit$data$year) # use for centring so no ambiguity in lm trend intercept
 ```
@@ -187,20 +168,38 @@ directly rather than a long one-row-per-cell-per-sim table.
 sims_re_path <- file.path(model_out_dir, paste0("sims_re-", model_name, "-matrix.qs2"))
 sims_fe_path <- file.path(model_out_dir, paste0("sims_fe-", model_name, "-matrix.qs2"))
 
+# project() aborts when `newdata` has no year after the fit's last year. For a
+# historical-only grid, append one throwaway future row and drop it after.
+# Historical draws are sampled before `newdata` is used, so the extra row doesn't
+# change them (checked in NCAM 003-shift-indicators.qmd). Unlike
+# predict(nsim = ...), this keeps est1/est2 separate for delta models.
+has_future <- any(prediction_grid$year > last_historical_year)
+project_grid <- if (has_future) {
+  prediction_grid
+} else {
+  dummy <- prediction_grid[1, ]
+  dummy$year <- last_historical_year + 1L
+  bind_rows(prediction_grid, dummy)
+}
+
 if (file.exists(sims_re_path)) {
   sims_re <- qs2::qs_read(sims_re_path)
 } else {
   set.seed(2026) # @Question - should we have set seed in project.sdmTMB?
   projections <- project(
     fit,
-    newdata = prediction_grid,
+    newdata = project_grid,
     nsim = 400,
     sample_fe = FALSE,
     sample_historical_re = TRUE,
     sample_future_re = TRUE,
-    offset = rep(0, nrow(prediction_grid))
+    offset = rep(0, nrow(project_grid))
   )
   meep()
+  projections <- lapply(
+    projections[intersect(c("est", "est1", "est2"), names(projections))],
+    \(m) m[seq_len(nrow(prediction_grid)), , drop = FALSE]
+  )
 
   sims_re <- make_sim_draws(
     prediction_grid,
@@ -217,15 +216,19 @@ if (file.exists(sims_re_path)) {
 #   set.seed(2026)
 #   projections_fe <- project(
 #     fit,
-#     newdata = prediction_grid,
+#     newdata = project_grid,
 #     nsim = 400,
 #     sample_fe = FALSE,
 #     sample_historical_re = TRUE,
 #     sample_future_re = TRUE,
 #     future_re = "fix",
-#     offset = rep(0, nrow(prediction_grid))
+#     offset = rep(0, nrow(project_grid))
 #   )
 #   meep()
+#   projections_fe <- lapply(
+#     projections_fe[intersect(c("est", "est1", "est2"), names(projections_fe))],
+#     \(m) m[seq_len(nrow(prediction_grid)), , drop = FALSE]
+#   )
 #
 #   sims_fe <- make_sim_draws(
 #     prediction_grid,
@@ -235,25 +238,6 @@ if (file.exists(sims_re_path)) {
 #   )
 #   qs2::qs_save(sims_fe, sims_fe_path)
 # }
-
-# projections_re <- project(
-#   fit,
-#   newdata = prediction_grid |> filter(year <= 2035),
-#   nsim = 200, # change to >100 for demo
-#   sample_parameters = TRUE, # if FALSE: theta at mode, b at mode → lp = lpb exactly, replicated. Zero stochasticity = single line.
-#   sample_historical_re = TRUE,
-#   sample_future_re = TRUE,
-#   sims_var = "eta_i",
-#   simulate_re = c(
-#       spatial = FALSE,
-#       spatiotemporal = TRUE,
-#       spatial_varying = FALSE,
-#       iid = FALSE,
-#       time_varying = TRUE, # dgg model only doesn't have any
-#       smoothers = FALSE
-#     )
-# )
-# meep()
 
 sims <- sims_re
 # sims <- sims_fe
@@ -273,44 +257,30 @@ pred_cell <- sim_draw_slices(
   select(time_period, year, cell, region, draw, log_density)
 ```
 
-```{r pred-map-historical}
-#| fig-width: 8
-#| fig-height: 13
-
-# Predicted values plot
-# @TODO - add bathymetric layer
-pred_cell |>
-  filter(time_period == "historical", draw == "sim_3") |>
-  filter(year %in% seq(2004, 2022,  by = 4)) |>
-  left_join(cell_polygons, y = _) |>
-  tidyr::drop_na(log_density) |>
-ggplot() +
-  geom_sf(aes(fill = exp(log_density), colour = exp(log_density))) +
-  scale_fill_viridis_c(option = "plasma") +
-  scale_colour_viridis_c(option = "plasma") +
-  # scale_fill_viridis_c(trans = "log10", option = "plasma") +
-  # scale_colour_viridis_c(trans = "log10", option = "plasma") +
-  geom_sf(data = region_polys, fill = NA, linewidth = 0.5) +
-  facet_wrap(~ year, ncol = 3) +
-  theme(axis.text = element_blank(), axis.ticks = element_blank())
-```
-
 ```{r pred-map-full-series}
 #| fig-width: 9
 #| fig-height: 13
 
 pred_cell |>
   filter(draw == "median") |>
-  filter(year %in% seq(2005, 2060,  by = 4)) |>
-  left_join(cell_polygons, y = _) |>
+  filter(year %in% seq(2005, 2040,  by = 5)) |>
+  left_join(select(grid, cell, region), y = _, by = c("cell", "region")) |>
   tidyr::drop_na(log_density) |>
 ggplot() +
   geom_sf(aes(fill = exp(log_density), colour = exp(log_density))) +
-  scale_fill_viridis_c(option = "plasma") +
-  scale_colour_viridis_c(option = "plasma") +
-  # scale_fill_viridis_c(trans = "log10", option = "plasma") +
-  # scale_colour_viridis_c(trans = "log10", option = "plasma") +
-  geom_sf(data = region_polys, fill = NA, linewidth = 0.5) +
+  scale_fill_viridis_c(name = "Density (kg / km2)",
+    # @todo: visually compare with the previous ggsidekick::fourth_root_power_trans() maps; tune sigma if needed
+    trans = scales::transform_pseudo_log(sigma = 1),
+    breaks = c(1, 50, 500, 5000),
+    option = "plasma"
+  ) +
+  scale_colour_viridis_c(name = "Density (kg / km2)",
+    # @todo: visually compare with the previous ggsidekick::fourth_root_power_trans() maps; tune sigma if needed
+    trans = scales::transform_pseudo_log(sigma = 1),
+    breaks = c(1, 50, 500, 5000),
+    option = "plasma"
+  ) +
+  # geom_sf(data = region_polys, fill = NA, linewidth = 0.5) +
   facet_wrap(~ year, ncol = 4) +
   theme(axis.text = element_blank(), axis.ticks = element_blank())
 ```
@@ -321,11 +291,11 @@ pred_cell_sf <- pred_cell |>
   filter(draw == "median") |>
   transmute(time_period, year, cell, region,
             density_km2 = exp(log_density), log_density) |>
-  left_join(cell_polygons, y = _) |>
+  left_join(select(grid, cell, region), y = _, by = c("cell", "region")) |>
   tidyr::drop_na(density_km2)
 ```
 
-### 3. Get shift indicators
+### 3. Get shift indicators {#shift-indicators}
 
 Below returns shift indicators by:
 
@@ -335,45 +305,59 @@ Below returns shift indicators by:
 This could be extended to included additional groupings - e.g., season. We could
 define a grouping vector above in the data prep.
 
-#### Abundance trend
+#### Density trend {#density-trend}
 
-Trend in total and regional abundance or biomass over time as estimated by the
-model: describing the size of a population in terms of the relative number or
-total weight of individuals
+Trend in the average (per-cell) density over time as estimated by the model:
+describing whether the typical location holds more or fewer individuals (or
+more or less biomass) through time.
 
 * For dogfish we're modelling biomass (not abundance)
+
+* The trend is fit to the mean of log density across cells, not to log total
+abundance. Under the RW, forecast variance grows with time, so summed abundance
+is dominated by a few highly uncertain cells and picks up a spurious upward trend
+(Jensen's inequality). Mean log density is not affected, and using the same
+indicator for both time periods keeps them comparable.
+
+* Interpretation: the slope is the change in mean log density per year, so
+`exp(slope) - 1` is the proportional change in the geometric-mean density per
+year. Every cell counts equally on the log scale, so this is not a change in
+total biomass.
 
 ```{r abundance}
 # @TODO: for lm trends, we aren't accounting for the AR1 process or propagating
 # uncertainty - or are we now doing this that we've moved to using nsims > 0?
-# @Question: what should we be presenting as units for abundance trend summary dataframe?
-# @Question: should we be summarising by mean to match E(X) with bias correction?
-# Or median? Or doesn't matter since we're only looking at trends?
 
+# Summed abundance is still needed for proportional abundance below
 abund_region  <- abundance_by_group(sims, by_region = TRUE)
 abund_all_raw <- abundance_by_group(sims, by_region = FALSE)
 abund_stat    <- sim_stat_bind(abund_region, abund_all_raw)
 
 a_by_region <- summarise_estimates(abund_stat)
 
-abund_trend_stat <- abund_stat
-abund_trend_stat$mats$total_abundance <- log(abund_trend_stat$mats$total_abundance)
-abund_lm_by_sim <- summarise_trend(abund_trend_stat, by = c("time_period", "region"),
-                                   centre_year = last_historical_year)
+ld_stat <- sim_stat_bind(
+  log_density_by_group(sims, by_region = TRUE),
+  log_density_by_group(sims, by_region = FALSE)
+)
+ld_lm <- summarise_trend(ld_stat, by = c("time_period", "region"),
+                         centre_year = last_historical_year)
 
-abundance_summary <- abund_lm_by_sim |>
+# Slope is on the log scale; back-transform to proportional change / year.
+# est/lwr/upr are quantiles across sims so exp() is exact; se uses the delta
+# method, so it must be computed before `estimate` is overwritten.
+density_summary <- ld_lm |>
   filter(term == "centred_year") |>
   transmute(
-    indicator = "abundance",
-    name = "Abundance Trend",
-    region = region,
-    time_period = time_period,
-    estimate,
-    se = se,
-    lwr = lwr,
-    upr = upr,
+    indicator = "density",
+    name = "Density Trend",
+    region,
+    time_period,
+    se = se * exp(estimate),
+    estimate = exp(estimate) - 1,
+    lwr = exp(lwr) - 1,
+    upr = exp(upr) - 1,
     prob_direction,
-    units = "biomass (kg) / year" # @TODO: generalise the units
+    units = "proportional change / year"
   )
 
 ld_all <- log_density_by_group(sims, by_region = FALSE) |>
@@ -389,9 +373,23 @@ ggplot() +
   scale_fill_manual(values = blues[["mid"]]) +
   coord_cartesian(expand = FALSE)
 
+ld <- log_density_by_group(sims, by_region = FALSE)            # sim_stat: years x nsim
+ld_summary <- summarise_estimates(ld, est_function = mean, probs = c(0.1, 0.9))
+
+ld_draws <- sim_stat_tibble(ld) |> filter(sim %in% 1:40)  # 35 yrs x 400 sims is small to melt
+
+ggplot(ld_summary, aes(x = year, y = est)) +
+  geom_line(data = ld_draws, aes(y = mean_log_density, group = sim),
+            colour = "#4E79A7", alpha = 0.25, linewidth = 0.35) +
+  geom_ribbon(aes(ymin = lwr, ymax = upr), fill = "#4E79A7", alpha = 0.2) +
+  geom_line(colour = "#08306B", linewidth = 1.2) +
+  geom_vline(xintercept = last_historical_year, linetype = "dashed", colour = "grey30") +
+  coord_cartesian(expand = FALSE) +
+  labs(x = "Year", y = "Average log density")
+
 ```
 
-#### Proportional abundance
+#### Proportional abundance {#proportional-abundance}
 
 The percentage of the total abundance/biomass that falls within a given region.
 Indicates changes in the relative contribution of a region to the overall abundance/biomass.
@@ -442,10 +440,11 @@ ggplot(data = p_abund) +
   ggthemes::scale_colour_ptol() +
   ggthemes::scale_fill_ptol() +
   coord_cartesian(expand = FALSE) +
+  labs(x = "Year", y = "Proportion of total abundance", colour = "Region", fill = "Region")
   geom_vline(xintercept = last_historical_year, linetype = "dashed", colour = "grey50")
 ```
 
-#### Centre of gravity
+#### Centre of gravity {#centre-of-gravity}
 
 Abundance-weighted mean latitude and longitude of a species' distribution: describing the location of the centre of the distribution and reflecting shifts in this location over time
 
@@ -537,15 +536,19 @@ cog_plot <- ggplot() +
   geom_sf(data = pacea::bc_coast, fill = "grey90", linewidth = 0.2) +
   geom_sf(data = prediction_background, aes(fill = density_km2), alpha = 0.4, colour = NA) +
   scale_fill_viridis_c(
-    trans = ggsidekick::fourth_root_power_trans(),
+    # @todo: visually compare with the previous ggsidekick::fourth_root_power_trans() maps; tune sigma if needed
+    trans = scales::transform_pseudo_log(sigma = 1),
     labels = scales::label_number(scale_cut = scales::cut_short_scale()),
     guide = guide_colorbar(title.position = "top", barwidth = unit(3.5, "cm"), barheight = unit(0.3, "cm"))
   ) +
   geom_sf(data = cog_segments_sf, aes(colour = year), linewidth = 0.8,
         arrow = grid::arrow(length = unit(0.18, "cm"), type = "closed")) +
-  # geom_sf(data = cog_sf |> slice_max(year), aes(colour = year), size = 3) +
+  geom_sf_text(
+    data = cog_sf |> filter(region == "all") |> slice_max(year, by = time_period),
+    aes(label = year), vjust = -0.8, size = 3
+  ) +
   scale_colour_viridis_c(option = "magma", end = 0.7) +
-  # geom_sf(data = region_borders) +
+  # region_layer +
   labs(colour = "Year", title = "Centre of gravity trajectory, Pacific Spiny Dogfish (WCVI)") +
   gfplot::coord_sf_auto(pred_cell_sf) +
   facet_grid(region ~ time_period)
@@ -564,7 +567,8 @@ cog_plot +
      guide = guide_colorbar(barwidth = unit(3.5, "cm"), barheight = unit(0.25, "cm"))
   ) +
     scale_fill_viridis_c(
-    trans = ggsidekick::fourth_root_power_trans(),
+    # @todo: visually compare with the previous ggsidekick::fourth_root_power_trans() maps; tune sigma if needed
+    trans = scales::transform_pseudo_log(sigma = 1),
     labels = scales::label_number(scale_cut = scales::cut_short_scale()),
     guide = "none") +
     labs(colour = "Year") +
@@ -587,7 +591,7 @@ ggplot() +
         arrow = grid::arrow(length = unit(0.18, "cm"), type = "closed")) +
   geom_sf(data = cog_sf |> slice_max(year), aes(colour = year), size = 3) +
   scale_colour_viridis_c(option = "magma", end = 0.7) +
-  geom_sf(data = region_borders) +
+  region_layer +
   labs(colour = "Year", title = "Centre of gravity trajectory, Pacific Spiny Dogfish (WCVI)") +
   gfplot::coord_sf_auto(pred_cell_sf) +
   facet_grid(region ~ time_period)
@@ -605,7 +609,7 @@ ns <- ggplot(cog, aes(year, est_y)) +
   facet_wrap(~ region)
 ```
 
-#### Area occupied
+#### Area occupied {#area-occupied}
 
 Total area containing 90\% of a species' abundance/biomass: describing how spread out a population is and indicating expansion or contraction in regional occupancy through time
 
@@ -722,7 +726,7 @@ area_plots[[3]]
 ```
 
 
-#### Range edge
+#### Range edge {#range-edge}
 
 * Change in the position of the southernmost (trailing, 5% quantile) range edge and northernmost (leading, 95% quantile) range edge of modeled species' distribution
 
@@ -835,7 +839,7 @@ edge_summary <- bind_rows(
 ```
 
 
-#### Average depth
+#### Average depth {#average-depth}
 
 * Density-weighted average depth (50th percentile). Indicates changes in depth niche over time
 
@@ -877,15 +881,14 @@ depth_summary <- depth_lm |>
   )
 ```
 
-#### Outputs for shiny app indicator wheel
+#### Outputs for shiny app indicator wheel {#shiny-outputs}
 
 Note - these are results from simple linear models - the response has not been scaled with `scale()`.
 
 ```{r, results=TRUE}
 
-# @Question: should abundance/biomass trend be reported as % change / year instead of the raw log-scale slope?
 bind_rows(
-  abundance_summary,
+  density_summary,
   prop_abundance_summary,
   eao_summary |> filter(grepl("90", indicator)), # use 90% threshold for now
   cog_summary,

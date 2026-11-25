@@ -49,7 +49,7 @@ flowchart TD
         subgraph gridg["Make survey grid"]
             sgrid["demo-00-get-survey-grid.R"]
             regpoly(["region polygons (optional)<br/>e.g. NAFO divisions<br/>here: wcvi-region-polygons.shp"]) -.-> sgrid
-            sgrid --> grid(["dogfish-poly-grid.rds<br/>sf polygons: cell, region, area"])
+            sgrid --> grid(["syn-wcvi-grid.rds<br/>sf polygons: cell, region, area"])
         end
         sets -->|bbox| glorys
         sets -->|bbox| gebco
@@ -60,7 +60,6 @@ flowchart TD
     subgraph s1["1 · Data prep"]
         p01["01-data-prep.R<br/>add covariates with<br/>attach_covariate()"] --> dat(["data-for-sdmTMB/dogfish.rds<br/>(set data)"])
         p01 --> gcov(["data-for-sdmTMB/grid-covariates.rds<br/>(no geometry; joins by cell id)"])
-        p01 --> gridout(["data-for-sdmTMB/grid.rds<br/>(survey grid)"])
     end
     sets --> p01
     %% setsall -.-> p01
@@ -80,7 +79,7 @@ flowchart TD
     end
     fits --> p03
     gcov --> p03
-    gridout --> p03
+    grid --> p03
 ```
 
 Every stage sources `00-settings.R` and `functions.R`. Each saved object

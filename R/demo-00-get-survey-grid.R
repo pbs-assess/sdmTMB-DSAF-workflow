@@ -187,5 +187,5 @@ ggplot() +
 
 # Only the region-split grid is saved; the unsplit grid is
 # `grid_region |> group_by(cell) |> summarise(area = sum(area))`
-saveRDS(grid_region, file.path(data_gen_dir, "dogfish-poly-grid.rds"))
+saveRDS(grid_region, file.path(data_gen_dir, "syn-wcvi-grid.rds"))
 

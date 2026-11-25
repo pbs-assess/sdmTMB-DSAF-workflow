@@ -102,7 +102,7 @@ temp_file <- file.path(data_raw_dir, "glorys-bottom-temp-monthly.nc") # monthly;
 # Grid and prediction ----------------------------------------------------------
 # These are prediction choices, but they are made here because the grid's
 # covariates are extracted here.
-grid_file <- file.path(data_gen_dir, "dogfish-poly-grid.rds") # sf polygons, geometry only; from demo-00-get-survey-grid.R
+grid_file <- file.path(data_gen_dir, "syn-wcvi-grid.rds") # sf polygons, geometry only; from demo-00-get-survey-grid.R
 
 # Prediction month for monthly covariates. Sets get the layer for their own tow
 # date; the grid has no dates, so it gets this month's layer in each year.
@@ -307,25 +307,21 @@ grid |>
 
 attr(dat, "data_sources") <- data_sources
 attr(grid_covariates, "data_sources") <- data_sources
-attr(grid, "data_sources") <- data_sources
 
-# Survey sets with covariates
-saveRDS(dat, file = file.path(model_input_dir, paste0(species, ".rds")))
+# 1. Survey sets with covariates
+dat_path <- file.path(model_input_dir, paste0(species, ".rds"))
+saveRDS(dat, file = dat_path)
+cli::cli_inform("Saved survey sets with covariates to {.file {dat_path}}")
 
-# Raw covariates per grid cell and year (no geometry); joins to grid by `cell`
-saveRDS(grid_covariates, file = file.path(model_input_dir, "grid-covariates.rds"))
+# 2. Raw covariates per grid cell and year (no geometry); joins to grid by `cell`
+grid_covariates_path <- file.path(model_input_dir, "grid-covariates.rds")
+saveRDS(grid_covariates, file = grid_covariates_path)
+cli::cli_inform("Saved grid covariates to {.file {grid_covariates_path}}")
 
-# Grid geometry (cell x region), re-saved with data_sources so 03 can check it
-# matches the fit and covariates
-saveRDS(grid, file = file.path(model_input_dir, "grid.rds"))
-
-#' * Species survey data with covariates (depth, log depth, bottom temperature) [data.frame]
+#' 1. Species survey data with covariates (depth, log depth, bottom temperature) [data.frame]
 #'
-#' * Grid covariates: one row per `cell` x `year` (fitted and forecast years),
+#' 2. Grid covariates: one row per `cell` x `year` (fitted and forecast years),
 #'   with `X`/`Y`, `depth_m`, `log_depth` and `bottom_temp` [data.frame]
 #'
-#' * Grid geometry: one row per `cell` x `region`, with `X`/`Y`, `area` and `geometry` [sf].
-#'   A tagged copy of `grid_file`, so 03 doesn't read the demo-00 output directly
-#'
-#' * Each saved object carries a `data_sources` attribute (survey, grid and covariate files);
+#' * Each saved object carries a `data_sources` attribute (input files and settings);
 #'   `check_data_sources()` in 02 and 03 confirms they match
