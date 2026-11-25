@@ -19,6 +19,9 @@ library(kableExtra)
 
 source(here::here("R", "00-settings.R"))
 source(here::here("R", "functions.R"))
+
+# Subregion colours, named by the grid's `region` values (excludes "all")
+region_colours <- c("WCVI N" = "#0072B2", "WCVI S" = "#D55E00")
 ```
 
 ```{r load-model-outputs}
@@ -32,6 +35,12 @@ fit
 grid_covariates <- readRDS(file.path(model_input_dir, "grid-covariates.rds"))
 check_data_sources(fit = fit, grid_covariates = grid_covariates)
 grid <- readRDS(file.path(data_gen_dir, "syn-wcvi-grid.rds")) # from demo-00-get-survey-grid.R
+
+# Unmatched regions would otherwise plot silently in grey
+missing_colours <- setdiff(unique(grid$region), names(region_colours))
+if (length(missing_colours) > 0) {
+  cli::cli_abort("{.var region_colours} has no colour for region{?s} {.val {missing_colours}}.")
+}
 
 forecast_end_year <- 2040 # maximum projection horizon (if covariate data available)
 
@@ -437,12 +446,14 @@ ggplot(data = p_abund) +
   aes(x = year, y = est, ymin = lwr, ymax = upr, colour = region, fill = region, group = region) +
   geom_line() +
   geom_ribbon(alpha = 0.3, colour = NA) +
-  ggthemes::scale_colour_ptol() +
-  ggthemes::scale_fill_ptol() +
+  scale_colour_manual(values = region_colours) +
+  scale_fill_manual(values = region_colours) +
   coord_cartesian(expand = FALSE) +
-  labs(x = "Year", y = "Proportion of total abundance", colour = "Region", fill = "Region")
+  labs(x = "Year", y = "Proportion of total abundance", colour = "Region", fill = "Region") +
   geom_vline(xintercept = last_historical_year, linetype = "dashed", colour = "grey50")
 ```
+
+
 
 #### Centre of gravity {#centre-of-gravity}
 
@@ -705,8 +716,8 @@ area_plots <- purrr::pmap(eao_metric_meta, \(metric, name, units) {
       facet_var = NULL,
       title = name
     ) +
-    scale_colour_viridis_d(end = 0.7) +      # region is discrete
-    scale_fill_viridis_d(end = 0.7)
+    scale_colour_manual(values = region_colours) +
+    scale_fill_manual(values = region_colours)
 })
 ```
 
