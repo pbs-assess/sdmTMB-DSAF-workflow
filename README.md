@@ -28,8 +28,64 @@ median).
 |------|------|--------|
 | 0 | `R/00-settings.R` | Directory paths and plot theme, sourced by every stage |
 | 1 | `R/01-data-prep.R` (spin script) | Survey sets with covariates, and raw covariates for each grid cell over the historical + projection years (`grid-covariates.rds`) |
-| 2 | `R/02-fit-model.qmd` | Fitted sdmTMB models (`model-outputs/fits/*.rds`); historical prediction maps |
-| 3 | `R/03-get-shift-indicators.qmd` | Simulation draws from `project()` (`model-outputs/sims_*.qs2`) and indicator summaries; renders to PDF |
+| 2 | `R/02-fit-model.R` | Fitted sdmTMB models (`model-outputs/fits/*.rds`); historical prediction maps |
+| 3 | `R/03-get-shift-indicators.qmd` | Simulation draws from `project()` (`model-outputs/sims_*.qs2`) and indicator summaries; renders to HTML |
+
+How the demo inputs feed the pipeline (rectangles are scripts, rounded boxes
+are files, dashed lines are optional or alternative inputs):
+
+```mermaid
+flowchart TD
+    subgraph inputs["Demo inputs"]
+        subgraph survey["Survey sets"]
+            sj["download-surveyjoin-data.R"] --> sets(["dogfish-syn-wcvi-sets.rds<br/>(committed)"])
+            %% optional all-surveys pull, hidden to keep the demo simple (also edge to p01 below)
+            %% sj -.-> setsall(["dogfish-survey-sets.rds<br/>(all surveys)"])
+        end
+        subgraph covs["Download covariates"]
+            glorys["demo-00-get-GLORYS.R<br/>(Copernicus login)"] --> temp(["glorys-bottom-temp-monthly.nc"])
+            gebco["demo-00-get-GEBCO.R"] --> depth(["gebco-depth.nc"])
+        end
+        subgraph gridg["Make survey grid"]
+            sgrid["demo-00-get-survey-grid.R"]
+            regpoly(["region polygons (optional)<br/>e.g. NAFO divisions<br/>here: wcvi-region-polygons.shp"]) -.-> sgrid
+            sgrid --> grid(["dogfish-poly-grid.rds<br/>sf polygons: cell, region, area"])
+        end
+        sets -->|bbox| glorys
+        sets -->|bbox| gebco
+        sets --> sgrid
+        depth -->|clip to sampled depths| sgrid
+    end
+
+    subgraph s1["1 · Data prep"]
+        p01["01-data-prep.R<br/>add covariates with<br/>attach_covariate()"] --> dat(["data-for-sdmTMB/dogfish.rds<br/>(set data)"])
+        p01 --> gcov(["data-for-sdmTMB/grid-covariates.rds<br/>(no geometry; joins by cell id)"])
+        p01 --> gridout(["data-for-sdmTMB/grid.rds<br/>(survey grid)"])
+    end
+    sets --> p01
+    %% setsall -.-> p01
+    temp --> p01
+    depth --> p01
+    grid --> p01
+
+    subgraph s2["2 · Model fitting"]
+        p02["02-fit-model.R<br/><i>prediction grid used<br/>for some diagnostic demos</i>"] --> fits(["model-outputs/fits/*.rds"])
+    end
+    dat --> p02
+    gcov -.->|prediction grid| p02
+
+    subgraph s3["3 · Shift indicators"]
+        p03["03-get-shift-indicators.qmd<br/>project() → indicators"] --> sims(["model-outputs/sims_*-matrix.qs2<br/>(cached draws)"])
+        p03 --> report(["rendered report (HTML)<br/>indicator plots and tables"])
+    end
+    fits --> p03
+    gcov --> p03
+    gridout --> p03
+```
+
+Every stage sources `00-settings.R` and `functions.R`. Each saved object
+carries a `data_sources` attribute from 01 onward, which `check_data_sources()`
+uses to confirm that 02 and 03 are reading matching inputs.
 
 **Step 1: data prep.** Attaches raw covariates (bottom temperature, depth) to
 the survey sets and to the grid cells with `attach_covariate()`, and puts both
@@ -107,9 +163,6 @@ monthly first.~~
 - `R/tests.R`: checks that split-cell area and abundance are counted correctly
 - `R/verify-shift-indicators-tinyvast.R`: runs the indicators on an independent
   (tinyVAST) density matrix
-- `R/verify-shift-indicators-matrix.R`: checked the matrix pipeline against the
-  original long-format pipeline; needs `R/functions-legacy.R`, which is no
-  longer in the repo
 
 ## Data
 
