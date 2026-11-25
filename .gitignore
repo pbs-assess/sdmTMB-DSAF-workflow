@@ -4,12 +4,12 @@ data-generated/
 
 # Quarto
 .quarto/
+_site/
 *.html
 *_files/
 *_cache/
 *.pdf
 *.rmarkdown
-_quarto.yml
 
 # R
 .Rhistory
