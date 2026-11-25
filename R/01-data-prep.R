@@ -1,9 +1,5 @@
 #' ---
 #' title: "1. Data Preparation"
-#' format:
-#'   html:
-#'     toc: true
-#'     code-fold: true  # code shown, collapsed by default
 #' execute:
 #'   echo: true
 #'   warning: false    # hide warnings
@@ -84,6 +80,8 @@ source(here::here("R", "functions.R"))
 #' and `check_data_sources()` in 02 and 03 stops if the fit and prediction steps were given outputs from different inputs.
 #' This is probably temporary.
 
+#+
+#| code-fold: false
 species <- "dogfish"
 # species <- "pacific-cod" # @todo: add surveyjoin download
 
@@ -142,6 +140,8 @@ data_sources <- list(
 #'
 #' * Visual check: map set bottom temperatures by year.
 
+#+
+#| code-fold: false
 sets <- readRDS(sets_file)
 if (any(sets$effort_units != "ha")) {
   cli::cli_abort("Expected effort in ha; got {.val {unique(sets$effort_units)}}.")
@@ -307,21 +307,25 @@ grid |>
 
 attr(dat, "data_sources") <- data_sources
 attr(grid_covariates, "data_sources") <- data_sources
+attr(grid, "data_sources") <- data_sources
 
 # Survey sets with covariates
 saveRDS(dat, file = file.path(model_input_dir, paste0(species, ".rds")))
 
-# Raw covariates per grid cell and year (no geometry). The geometry stays in
-# grid_file, which 02 and 03 read via data_sources$grid.
+# Raw covariates per grid cell and year (no geometry); joins to grid by `cell`
 saveRDS(grid_covariates, file = file.path(model_input_dir, "grid-covariates.rds"))
+
+# Grid geometry (cell x region), re-saved with data_sources so 03 can check it
+# matches the fit and covariates
+saveRDS(grid, file = file.path(model_input_dir, "grid.rds"))
 
 #' * Species survey data with covariates (depth, log depth, bottom temperature) [data.frame]
 #'
 #' * Grid covariates: one row per `cell` x `year` (fitted and forecast years),
 #'   with `X`/`Y`, `depth_m`, `log_depth` and `bottom_temp` [data.frame]
 #'
-#' * The grid geometry is not re-saved:
-#'   02 and 03 read `grid_file` (named in `data_sources$grid`) and join to it by `cell`
+#' * Grid geometry: one row per `cell` x `region`, with `X`/`Y`, `area` and `geometry` [sf].
+#'   A tagged copy of `grid_file`, so 03 doesn't read the demo-00 output directly
 #'
 #' * Each saved object carries a `data_sources` attribute (survey, grid and covariate files);
 #'   `check_data_sources()` in 02 and 03 confirms they match
