@@ -1,17 +1,16 @@
----
-title: "2. Model Fitting"
-format:
-  pdf:
-    toc: true
-execute:
-  echo: false      # hide code
-  warning: false    # hide warnings
-  message: false    # hide messages (e.g. package load chatter)
----
+#' ---
+#' title: "2. Model Fitting"
+#' execute:
+#'   echo: true       # code shown, collapsed (code-fold in _quarto.yml)
+#'   warning: false    # hide warnings
+#'   message: false    # hide messages (e.g. package load chatter)
+#' ---
 
-```{r}
 #| include: false
 knitr::opts_chunk$set(results = "hide")
+
+#+
+# Setup
 library(dplyr)
 library(ggplot2)
 library(sdmTMB)
@@ -20,13 +19,31 @@ library(sf)
 source(here::here("R", "00-settings.R"))
 source(here::here("R", "functions.R"))
 
-# See `01-data-prep.R` for attaching different covariates
+#' ### Overview {#overview}
+#'
+#' This document fits spatiotemporal species distribution models with sdmTMB to the survey sets prepared in 01,
+#' demonstrates some fit diagnostics (in progress), and maps predictions over the survey grid for the fitted (historical) years.
+#'
+#' * **Inputs** are the two outputs of 01: survey sets with covariates (`dogfish.rds`) and grid covariates (`grid-covariates.rds`).
+#' * **Outputs** are the saved model fits (`fit_dir`), which 03 reads to forecast and compute the shift indicators.
+#'
+#' The example is Pacific Spiny Dogfish catch weight in the WCVI synoptic trawl survey,
+#' modelled as a function of depth and bottom temperature.
+#' It is a placeholder for testing the workflow, not a model for advice.
+#'
+#' ### Data {#data}
+#'
+#' Covariates are centred and scaled here, after any final filtering, rather than in 01.
+#' Data are often subset right before fitting, so scaling means the scaling is done to the fitted data.
+#' It also means the means and SDs are those of the fitted data,
+#' so the prediction code below (and in 03) can recover them from `fit$data`.
+#' Any new data must be scaled with these same values.
+#' See [01](01-data-prep.R) for attaching different covariates.
 
+#+
 dog <- readRDS(file.path(model_input_dir, "dogfish.rds"))
-grid_covariates <- readRDS(file.path(model_input_dir, "grid-covariates.rds"))
-data_sources <- check_data_sources(dog = dog, grid_covariates = grid_covariates) #@todo: I think this function would need revision.
-# Geometry only (cell x region); not re-saved by 01, so read the grid it used
-grid <- readRDS(file.path(data_gen_dir, data_sources$grid))
+grid_covariates <- readRDS(file.path(model_input_dir, "grid-covariates.rds")) # used for diagnostics - NOT model fitting
+check_data_sources(dog = dog, grid_covariates = grid_covariates) #@todo: Not sure how I feel about this function / method of checking
 
 # Surveys to model.
 # In this case, the dogfish example has only 1 survey region so this is redundant
@@ -44,16 +61,25 @@ dog <- dog |>
     bottom_temp_scaled = (bottom_temp - mean(bottom_temp)) / sd(bottom_temp)
   )
 
-```
+#' ### Fit candidate models {#fit-models}
+#'
+#' All candidates share the same mesh and fixed effects:
+#' * quadratic terms for scaled log depth and scaled bottom temperature,
+#' * log area swept as an offset so predictions are density (catch weight per km²).
+#'
+#' These models differ in observation family and in the spatiotemporal field:
+#'
+#' * **Family.** Delta models (delta-lognormal, delta-generalized-gamma) fit encounter and positive catch as two components.
+#'   The Tweedie model fits them in a single linear predictor, for testing single lp in 03-get-shift-indicators.
+#' * **Spatiotemporal field.** AR1 and random-walk (RW) fields
+#'
+#' Fitting can be slow, so the fits are wrapped in `if (FALSE)` and saved to `fit_dir`;
+#' this document reads the saved fits if available.
+#' Set the block to `TRUE` (or run it interactively) to refit.
+#' Each fit is saved with the `data_sources` it was fitted to, so 03 can check it is reading matching inputs.
 
-### 2. Fit species distribution model using sdmTMB {#fit-models}
-
-* Fit species distribution model to model dogfish catch rates as a function of depth and bottom temperature
-
-* Autoregressive models to allow for forecasting
-
-```{r}
-#| include: false
+#+
+#| code-fold: show
 #@todo - clean up models and maybe follow cod workflow more closely; maybe switch to larger surveyjoin dataset?
 # small dataset likely requires building up from simple model
 dog_mesh <- make_mesh(data = dog, xy_cols = c("X", "Y"), cutoff = 10) # can make smaller later
@@ -109,51 +135,56 @@ if (FALSE) {
   structure(fit_tw_ar1, data_sources = data_sources) |> saveRDS(file.path(fit_dir, "dogfish-tw-ar1.rds"))
 }
 
+#' #### Model comparison {#model-comparison}
+#'
+#' AIC compares the candidates fitted to the same data.
+#' The delta-gengamma AR1 model failed its `sanity()` checks (Q and `ln_phi`), so it is not included.
+
+#+
+#| results: markup
 fit_dln_ar1 <- readRDS(file.path(fit_dir, "dogfish-dln-ar1.rds"))
 fit_dln_rw <- readRDS(file.path(fit_dir, "dogfish-dln-rw.rds"))
 fit_dgg_rw <- readRDS(file.path(fit_dir, "dogfish-dgg-rw.rds"))
 fit_tw_ar1 <- readRDS(file.path(fit_dir, "dogfish-tw-ar1.rds"))
 
-```
-
-```{r}
 AIC(fit_dln_ar1, fit_dln_rw, fit_dgg_rw, fit_tw_ar1) |>
   arrange(AIC) |>
   mutate(dAIC = AIC - min(AIC))
-```
 
-### 1b. Todo: model diagnostics {#diagnostics}
+#' The rest of this document, and 03, use the delta-lognormal AR1 model.
+#' It is chosen for the demo because its spatial field did not collapse,
+#' so we can look at the spatial random fields plot below.
 
-TODO: Port some code over from cod
-
-```{r}
+#+
+#| results: markup
 # Temporary load models so I don't have to run above model fits to look at diagnostics
 # fit <- readRDS(file.path(fit_dir, "dogfish-tweedie.rds"))
 # fit <- readRDS(file.path(fit_dir, "dogfish-dgg-rw.rds"))
 fit <- readRDS(file.path(fit_dir, "dogfish-dln-ar1.rds")) # use this model for the demo script because the spatial field did NOT collapse
-```
+fit
 
-* see forthcoming ICES working group diagnostics output
-
-* Should this also include the seesaw index ACF moving window and max biennial oscillation worth including in this? especially when we consider integrating multiple surveys? Or when we have surveys with biennial sampling? I guess I'm thinking this because of our interest in estimating trends in the indicators and I haven't wrapped my head around waht getting it wrong at this stage would mean for them.
-
-```{r}
-# Simulation-based (DHARMa) residuals on the combined response, so zeros and
-# both delta components are checked together; also works for single-predictor
-# families (e.g. Tweedie)
+#' ### Model diagnostics {#diagnostics}
+#'
+#' In progress - looking forward to the ICES working group paper on diagnostics
+#'
+#' #### Residuals {#residuals}
+#'
+#' Residuals are simulation-based (DHARMa), computed on the combined response.
+#' This checks zeros and both delta components together,
+#' and works the same way for single-predictor families such as Tweedie.
+#+
 s <- simulate(fit, nsim = 300, type = "mle-mvn")
 r <- dharma_residuals(s, fit, return_DHARMa = TRUE)
 plot(r)
 
-# Functional form: no trend should be seen across each covariate
 DHARMa::plotResiduals(r, form = dog$log_depth, xlab = "log(depth)")
 DHARMa::plotResiduals(r, form = dog$bottom_temp, xlab = "Bottom temperature")
 
-# Remaining spatial structure; should look like noise given the AR1 fields.
 # qnorm() puts the uniform DHARMa residuals on a normal scale centred on 0
 # (clamped to avoid Inf when an observation is beyond all simulations)
 dog$resid <- qnorm(pmin(pmax(r$scaledResiduals, 1 / 1000), 1 - 1 / 1000))
 
+# @question - not sure how useful this is
 ggplot(dog, aes(X, Y, colour = resid)) +
   facet_wrap(~ year) +
   geom_point(size = 0.8) +
@@ -161,10 +192,12 @@ ggplot(dog, aes(X, Y, colour = resid)) +
   scale_colour_gradient2() +
   ggtitle("Spatial residuals")
 
-```
-
-```{r}
-# Full model (combined) response surface - of temperature and depth
+#' #### Response surface {#response-surface}
+#'
+#' Predicted density across the observed ranges of depth and bottom temperature,
+#' from the fixed effects only (no spatial or spatiotemporal fields) and with no offset.
+#' This shows the fixed effects relationships that would drive projections in 03.
+#+
 depth_seq <- seq(min(dog$log_depth), max(dog$log_depth), length.out = 100)
 temp_seq <- seq(min(dog$bottom_temp), max(dog$bottom_temp), length.out = 100)
 
@@ -192,19 +225,27 @@ ggplot(full_grid, aes(log_depth, bottom_temp)) +
   geom_contour(aes(z = est), colour = "grey20", alpha = 0.3) +
   scale_fill_viridis_c() +
   labs(fill = "catch_weight", title = "Full (combined) model response surface")
-```
 
-#### Mapping predictions (historical data) {#map-predictions}
-```{r predict}
+#' ### Predictions for the fitted years {#map-predictions}
+#'
+#' The prediction grid is built here, rather than in 01, because it depends on the model:
+#' * covariates must be scaled with the fit's means and SDs,
+#' * any factor in the model (e.g. survey, vessel, season) needs a column fixed at one of the fit's levels.
+#' The level of a factor determines what the predictions mean,
+#' e.g. density as caught by survey X in season Y.
+#'
+#' Grid cells are kept only where every covariate used in the model is available,
+#' so blank/grey cells in the maps are cells with missing covariate data, not zero density.
+#' These maps are a visual check that predictions, and the gaps, are where they should be.
+
+#+
+#| label: predict
+#| code-fold: show
 historical_years <- min(dog$year):max(dog$year)
 
-# Prediction grid for the fitted years. Built here rather than in 01 because it
-# depends on the model
-prediction_grid <- grid |>
-  sf::st_drop_geometry() |>
-  # survey grid is cell x region; grid_covariates is cell x year (both halves of a split
-  # cell share the per-cell covariates), hence many-to-many.
-  left_join(grid_covariates, by = c("cell", "X", "Y"), relationship = "many-to-many") |>
+# The model has no region term, so cell x year is enough here; 03 adds the
+# survey grid's regions and cell areas for the indicators.
+prediction_grid <- grid_covariates |>
   filter(year %in% historical_years) |>
   mutate(
     # Factors in the model (e.g., survey, vessel, gear, season, ...) need a column here too.
@@ -225,47 +266,51 @@ predictions <- predict(
   offset = 0
 )
 
-# Cells with a missing covariate have no prediction, so inner_join leaves them out
-pred_poly <- grid |>
-  select(cell, region) |>
-  inner_join(select(predictions, -X, -Y), by = c("cell", "region"))
+# Tiles are drawn at each cell's X/Y. Cells clipped by the coast or depth limit
+# have off-centre X/Y, so map edges are slightly ragged; fine for a visual check.
+pred_map <- ggplot(predictions, aes(X, Y)) +
+  coord_fixed() +
+  labs(x = NULL, y = NULL)
 
-# Some visual checks -----------------------------------------------------------
-# Also useful diagnostic to see if NA values make sense - wrt to where we are truly missing covariate data
-ggplot(pred_poly) +
-  geom_sf(aes(fill = est), colour = NA) +
+pred_map +
+  geom_tile(aes(fill = est), width = 2, height = 2) +
   scale_fill_viridis_c(trans = "log10") +
   facet_wrap(~year) +
   ggtitle("Predicted distribution of Pacific Spiny Dogfish (WCVI)")
 # ggtitle("Predicted distribution") # TODO add species name
 
-# Fields dropped by `collapse_spatial_variance` have no column (e.g. in
-# fit_dln_ar1 only the positive component keeps omega), so select whichever are
-# present.
-pred_poly |>
+#' The random fields are on the link scale and show what the covariates do not explain.
+#' The spatial field (omega) is persistent "hot spots" that are the same every year;
+#' the spatiotemporal fields (epsilon) are year-specific departures, shown for the last six years.
+#' With `collapse_spatial_variance = TRUE`, a field whose variance is estimated near zero is dropped,
+#' so only the components that kept a field are plotted.
+
+#+
+pred_map +
+  predictions |>
   filter(year == max(year)) |> # omega is constant, so only one year needed
-  tidyr::pivot_longer(matches("^omega_s"), names_to = "component") |>
-  ggplot() +
-  geom_sf(aes(fill = value), colour = NA) +
+  tidyr::pivot_longer(matches("^omega_s"), names_to = "component") +
+  geom_tile(aes(fill = value), width = 2, height = 2) +
   scale_fill_gradient2() +
   facet_wrap(~component) +
   ggtitle("Spatial random field (link scale)")
 
-pred_poly |>
-  filter(year %in% seq(min(historical_years), max(historical_years), by = 4)) |>
-  tidyr::pivot_longer(matches("^epsilon_st"), names_to = "component") |>
-  ggplot() +
-  geom_sf(aes(fill = value), colour = NA) +
+pred_map +
+  predictions |>
+  # filter(year %in% seq(min(historical_years), max(historical_years), by = 4)) |>
+  filter(year %in% (max(historical_years)-6):max(historical_years)) |>
+  tidyr::pivot_longer(matches("^epsilon_st"), names_to = "component") +
+  geom_tile(aes(fill = value), width = 2, height = 2) +
   scale_fill_gradient2() +
   facet_grid(component ~ year) +
   ggtitle("Spatiotemporal random fields (link scale)")
 
-```
-
-
-# Forecasting
-
-* Forecasts are made in `R/03-get-shift-indicators.qmd`, which builds the
-  prediction grid for the forecast years from the same `grid` + `grid_covariates`.
-
-* Maybe we want to look at forecast diagnostics here? E.g., LFO?
+#' ### Next: forecasting {#forecasting}
+#'
+#' Forecasts are made in [03](03-get-shift-indicators.R),
+#' which builds the prediction grid for the forecast years from the same `grid` and `grid_covariates`,
+#' scaled with the same means and SDs from `fit$data`.
+#'
+#' ### Open questions {#open-questions}
+#'
+#' * Should forecast diagnostics (e.g. leave-future-out cross-validation) live here or their own script? Leaning towards separate script
