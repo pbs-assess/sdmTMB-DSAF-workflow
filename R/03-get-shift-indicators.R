@@ -1,12 +1,13 @@
----
-title: "3. Shift Indicators"
-execute:
-  echo: true      # code shown, collapsed (code-fold in _quarto.yml)
-  warning: false  # hide warnings
-  message: false  # hide messages
----
+#' ---
+#' title: "3. Shift Indicators"
+#' execute:
+#'   echo: true      # code shown, collapsed (code-fold in _quarto.yml)
+#'   warning: false  # hide warnings
+#'   message: false  # hide messages
+#' ---
 
-```{r setup}
+#+
+#| label: setup
 #| include: false
 knitr::opts_chunk$set(results = "hide", autodep = TRUE)
 library(dplyr)
@@ -22,9 +23,9 @@ source(here::here("R", "functions.R"))
 
 # Subregion colours, named by the grid's `region` values (excludes "all")
 region_colours <- c("WCVI N" = "#0072B2", "WCVI S" = "#D55E00")
-```
 
-```{r load-model-outputs}
+#+
+#| label: load-model-outputs
 model_name <- "dogfish-dgg-rw"
 # model_name <- "dogfish-dgg"
 # model_name <- "dogfish-tweedie"
@@ -76,74 +77,71 @@ region_polys <- grid |>
   group_by(region) |>
   summarise(.groups = "drop")
 
-```
+#' The grid is one set of cells held in two tables, joined by key. Only `grid`
+#' has geometry; everything else is a plain data.frame joined back to it for maps.
+#'
+#' | object            | what it is                                                   | made by                    | key                    |
+#' |-------------------|--------------------------------------------------------------|----------------------------|------------------------|
+#' | `grid`            | cell geometry: `cell`, `region`, `X`, `Y`, `area`, `geometry` (sf) | `demo-00-get-survey-grid.R` | `cell` x `region`      |
+#' | `grid_covariates` | raw covariates: `X`, `Y`, `depth_m`, `log_depth`, `bottom_temp` | `01-data-prep.R`           | `cell` x `year`        |
+#' | `prediction_grid` | `newdata` for `predict()`/`project()`: the two joined, years filtered, covariates scaled with the fit's means/SDs | here (and 02 for the fitted years) | `cell` x `region` x `year` |
+#'
+#' * A cell straddling a region boundary has one row per region in `grid`, each
+#' with its own `area` (used to weight the indicators), sharing the parent `cell`
+#' id and one `X`/`Y` (the centroid of the whole cell). Its covariates are
+#' extracted once at that centroid, so `grid_covariates` is keyed by `cell` only.
+#'
+#' * `prediction_grid` is built here, not in 01, because it depends on the model:
+#' the year range, the scaling, which covariates must be non-missing, and the
+#' reference level of any factor (e.g. `survey_abbrev`, season). Factors held at
+#' one reference level keep the grid one row per `cell` x `region` x `year`. If
+#' season (for example) is only an intercept, the choice doesn't change the
+#' distribution-shape indicators (only total abundance and area efficiency
+#' scale). If season has its own spatial field (SVC) or interacts with other
+#' covariates, the chosen season is the distribution being described.
+#'
+#' * The grid can be historical-only (no years after the last fitted year); see
+#' `sim-draws` below.
+#'
+#' * `fit` should be refittable from the inputs: `sdmTMB` objects saved under an
+#' older `sdmTMB` version can fail to reload. The script assumes the model was not
+#' fit with forecast years; projections are done here with `project()`.
 
-The grid is one set of cells held in two tables, joined by key. Only `grid`
-has geometry; everything else is a plain data.frame joined back to it for maps.
-
-| object            | what it is                                                   | made by                    | key                    |
-|-------------------|--------------------------------------------------------------|----------------------------|------------------------|
-| `grid`            | cell geometry: `cell`, `region`, `X`, `Y`, `area`, `geometry` (sf) | `demo-00-get-survey-grid.R` | `cell` x `region`      |
-| `grid_covariates` | raw covariates: `X`, `Y`, `depth_m`, `log_depth`, `bottom_temp` | `01-data-prep.R`           | `cell` x `year`        |
-| `prediction_grid` | `newdata` for `predict()`/`project()`: the two joined, years filtered, covariates scaled with the fit's means/SDs | here (and 02 for the fitted years) | `cell` x `region` x `year` |
-
-* A cell straddling a region boundary has one row per region in `grid`, each
-with its own `area` (used to weight the indicators), sharing the parent `cell`
-id and one `X`/`Y` (the centroid of the whole cell). Its covariates are
-extracted once at that centroid, so `grid_covariates` is keyed by `cell` only.
-
-* `prediction_grid` is built here, not in 01, because it depends on the model:
-the year range, the scaling, which covariates must be non-missing, and the
-reference level of any factor (e.g. `survey_abbrev`, season). Factors held at
-one reference level keep the grid one row per `cell` x `region` x `year`. If
-season (for example) is only an intercept, the choice doesn't change the
-distribution-shape indicators (only total abundance and area efficiency
-scale). If season has its own spatial field (SVC) or interacts with other
-covariates, the chosen season is the distribution being described.
-
-* The grid can be historical-only (no years after the last fitted year); see
-`sim-draws` below.
-
-* `fit` should be refittable from the inputs: `sdmTMB` objects saved under an
-older `sdmTMB` version can fail to reload. The script assumes the model was not
-fit with forecast years; projections are done here with `project()`.
-
-```{r}
+#+
 #| results: markup
 head(prediction_grid)
-```
 
-**`region_polys` — sf object, one row per region**
+#' **`region_polys` — sf object, one row per region**
 
-```{r}
+#+
 #| results: markup
 region_polys
-```
 
-Region outlines dissolved from `grid` (`group_by(region) |>
-summarise()`), used only for map overlays (`region_layer`), not for per-cell
-joins: indicators use the `region` key already in the grid. Because they come
-from the grid, they trace the grid's edge rather than the full management-unit
-boundary (e.g. a NAFO division extending onto land or past the survey
-footprint), and there is no separate shapefile to keep in sync. The regions
-themselves are assigned in the grid script (`demo-00-get-survey-grid.R`); in
-the dogfish demo they are two toy N/S rectangles splitting the WCVI grid
-(`R/make-wcvi-region-polygons.R`).
+#' Region outlines dissolved from `grid` (`group_by(region) |>
+#' summarise()`), used only for map overlays (`region_layer`), not for per-cell
+#' joins: indicators use the `region` key already in the grid. Because they come
+#' from the grid, they trace the grid's edge rather than the full management-unit
+#' boundary (e.g. a NAFO division extending onto land or past the survey
+#' footprint), and there is no separate shapefile to keep in sync. The regions
+#' themselves are assigned in the grid script (`demo-00-get-survey-grid.R`); in
+#' the dogfish demo they are two toy N/S rectangles splitting the WCVI grid
+#' (`R/make-wcvi-region-polygons.R`).
+#'
+#' | column     | type       | notes                                                   |
+#' |------------|------------|---------------------------------------------------------|
+#' | `region`   | chr        | `region` values in the grid (e.g. `"3Ps"`)              |
+#' | `geometry` | POLYGON sf | dissolved grid cells, grid CRS                          |
+#'
+#'
+#' ### Data preparation {#data-preparation}
 
-| column     | type       | notes                                                   |
-|------------|------------|---------------------------------------------------------|
-| `region`   | chr        | `region` values in the grid (e.g. `"3Ps"`)              |
-| `geometry` | POLYGON sf | dissolved grid cells, grid CRS                          |
-
-
-### Data preparation {#data-preparation}
-```{r}
+#+
 region_layer <- geom_sf(data = region_polys, fill = NA, linewidth = 0.5)
 
 last_historical_year <- max(fit$data$year) # use for centring so no ambiguity in lm trend intercept
-```
 
-```{r questions}
+#+
+#| label: questions
 #| echo: false
 # Predictions conditioned on best estimate of random effects
 # @Question - what words/phrasing do I use to describe the predictions using
@@ -163,15 +161,14 @@ last_historical_year <- max(fit$data$year) # use for centring so no ambiguity in
 # accounting for uncertainty in the sp rf) - worth asking Andrew - may also be
 # in the fish and fisheries paper (this is the first `0` in the sim_re)
 
-```
+#' Generate simulated draws with `project()`, which covers both the historical and
+#' forecast years in one call. No observation error included. The draws are kept
+#' as a `sim_draws` object: the prediction grid plus a cells x sims log-density
+#' matrix (one row per grid row), so the indicators below work on the matrix
+#' directly rather than a long one-row-per-cell-per-sim table.
 
-Generate simulated draws with `project()`, which covers both the historical and
-forecast years in one call. No observation error included. The draws are kept
-as a `sim_draws` object: the prediction grid plus a cells x sims log-density
-matrix (one row per grid row), so the indicators below work on the matrix
-directly rather than a long one-row-per-cell-per-sim table.
-
-```{r sim-draws}
+#+
+#| label: sim-draws
 # @Note: only safe to log if `observation_error = FALSE` because `simulate() returns the expected density plogis(η₁)·exp(η₂), which is strictly positive (plogis output cannot be 0). Zeros only come from the presence/absence draw when `observation_error = TRUE`.
 
 sims_re_path <- file.path(model_out_dir, paste0("sims_re-", model_name, "-matrix.qs2"))
@@ -251,10 +248,10 @@ if (file.exists(sims_re_path)) {
 sims <- sims_re
 # sims <- sims_fe
 
-```
+#' Visualise the species distributions for the historical and full series.
 
-Visualise the species distributions for the historical and full series.
-```{r pred-cell}
+#+
+#| label: pred-cell
 # Per-cell draws pulled from the matrix only for mapping; the indicators below
 # never melt the full cells x sims matrix
 pred_cell <- sim_draw_slices(
@@ -264,9 +261,9 @@ pred_cell <- sim_draw_slices(
   value_name = "log_density"
 ) |>
   select(time_period, year, cell, region, draw, log_density)
-```
 
-```{r pred-map-full-series}
+#+
+#| label: pred-map-full-series
 #| fig-width: 9
 #| fig-height: 13
 
@@ -292,9 +289,9 @@ ggplot() +
   # geom_sf(data = region_polys, fill = NA, linewidth = 0.5) +
   facet_wrap(~ year, ncol = 4) +
   theme(axis.text = element_blank(), axis.ticks = element_blank())
-```
 
-```{r pred-cell-sf}
+#+
+#| label: pred-cell-sf
 # For plotting background - make predictions into sf object
 pred_cell_sf <- pred_cell |>
   filter(draw == "median") |>
@@ -302,38 +299,38 @@ pred_cell_sf <- pred_cell |>
             density_km2 = exp(log_density), log_density) |>
   left_join(select(grid, cell, region), y = _, by = c("cell", "region")) |>
   tidyr::drop_na(density_km2)
-```
 
-### 3. Get shift indicators {#shift-indicators}
+#' ### 3. Get shift indicators {#shift-indicators}
+#'
+#' Below returns shift indicators by:
+#'
+#' * time period (historical vs forecast)
+#' * region (subregions and full domain ["all"])
+#'
+#' This could be extended to included additional groupings - e.g., season. We could
+#' define a grouping vector above in the data prep.
+#'
+#' #### Density trend {#density-trend}
+#'
+#' Trend in the average (per-cell) density over time as estimated by the model:
+#' describing whether the typical location holds more or fewer individuals (or
+#' more or less biomass) through time.
+#'
+#' * For dogfish we're modelling biomass (not abundance)
+#'
+#' * The trend is fit to the mean of log density across cells, not to log total
+#' abundance. Under the RW, forecast variance grows with time, so summed abundance
+#' is dominated by a few highly uncertain cells and picks up a spurious upward trend
+#' (Jensen's inequality). Mean log density is not affected, and using the same
+#' indicator for both time periods keeps them comparable.
+#'
+#' * Interpretation: the slope is the change in mean log density per year, so
+#' `exp(slope) - 1` is the proportional change in the geometric-mean density per
+#' year. Every cell counts equally on the log scale, so this is not a change in
+#' total biomass.
 
-Below returns shift indicators by:
-
-* time period (historical vs forecast)
-* region (subregions and full domain ["all"])
-
-This could be extended to included additional groupings - e.g., season. We could
-define a grouping vector above in the data prep.
-
-#### Density trend {#density-trend}
-
-Trend in the average (per-cell) density over time as estimated by the model:
-describing whether the typical location holds more or fewer individuals (or
-more or less biomass) through time.
-
-* For dogfish we're modelling biomass (not abundance)
-
-* The trend is fit to the mean of log density across cells, not to log total
-abundance. Under the RW, forecast variance grows with time, so summed abundance
-is dominated by a few highly uncertain cells and picks up a spurious upward trend
-(Jensen's inequality). Mean log density is not affected, and using the same
-indicator for both time periods keeps them comparable.
-
-* Interpretation: the slope is the change in mean log density per year, so
-`exp(slope) - 1` is the proportional change in the geometric-mean density per
-year. Every cell counts equally on the log scale, so this is not a change in
-total biomass.
-
-```{r abundance}
+#+
+#| label: abundance
 # @TODO: for lm trends, we aren't accounting for the AR1 process or propagating
 # uncertainty - or are we now doing this that we've moved to using nsims > 0?
 
@@ -396,14 +393,13 @@ ggplot(ld_summary, aes(x = year, y = est)) +
   coord_cartesian(expand = FALSE) +
   labs(x = "Year", y = "Average log density")
 
-```
+#' #### Proportional abundance {#proportional-abundance}
+#'
+#' The percentage of the total abundance/biomass that falls within a given region.
+#' Indicates changes in the relative contribution of a region to the overall abundance/biomass.
 
-#### Proportional abundance {#proportional-abundance}
-
-The percentage of the total abundance/biomass that falls within a given region.
-Indicates changes in the relative contribution of a region to the overall abundance/biomass.
-
-```{r proportional-abundance}
+#+
+#| label: proportional-abundance
 # @Question: best way to propagate uncertainty, since this is a ratio of two estimates? using nsim from same seed comparison does this?
 # - should we be getting the ratio from the nsim values?
 # Match each region row to its time_period x year "all" total so the ratio is taken draw-by-draw
@@ -451,36 +447,33 @@ ggplot(data = p_abund) +
   coord_cartesian(expand = FALSE) +
   labs(x = "Year", y = "Proportion of total abundance", colour = "Region", fill = "Region") +
   geom_vline(xintercept = last_historical_year, linetype = "dashed", colour = "grey50")
-```
 
+#' #### Centre of gravity {#centre-of-gravity}
+#'
+#' Abundance-weighted mean latitude and longitude of a species' distribution: describing the location of the centre of the distribution and reflecting shifts in this location over time
+#'
+#' For reference from Thorson, Pinsky, & Ward 2016:
+#' $$
+#' \text{Latitude}_{\text{COG}} = \frac{\sum_{i=1}^{n_s} \hat{d}(s_i) \cdot \text{Latitude}(s_i)}{\sum_{i=1}^{n_s} \hat{d}(s_i)} \qquad (\text{eqn } 2)
+#' $$
+#'
+#' where:
+#' * $n_s$ is the number of locations (e.g., grid cells) used to summarize a spatial domain,
+#' * $\hat{d}(s_i)$ is the predicted density at location $s_i$, and
+#' * $\text{Latitude}(s_i)$ is the latitude for location $s_i$.
+#'
+#' BUT - prediction grid could have unequal cell areas, so we weight by abundance $= \hat{d}(s_i) \times A_i$ (predicted density $\times$ cell area) :
+#' $$
+#' \text{X}_{\text{COG}} = \frac{\sum_{i=1}^{n_s} \hat{d}(s_i) \times A_i \times \text{X}(s_i)}{\sum_{i=1}^{n_s} \hat{d}(s_i) \times A_i} \qquad \text{Y}_{\text{COG}} = \frac{\sum_{i=1}^{n_s} \hat{d}(s_i) \times A_i \times \text{Y}(s_i)}{\sum_{i=1}^{n_s} \hat{d}(s_i) \times A_i}
+#' $$
+#'
+#' * $\text{X}(s_i)$ is the UTM Easting (longitude) for location $s_i$.
+#' * $\text{Y}(s_i)$ is the UTM Northing (latitude) for location $s_i$.
+#' * $\text{A}(s_i)$ is the Area for location $s_i$.
+#' * $\text{abundance} = \hat{d}(s_i) \times A_i$ is the Area for location $s_i$.
 
-
-#### Centre of gravity {#centre-of-gravity}
-
-Abundance-weighted mean latitude and longitude of a species' distribution: describing the location of the centre of the distribution and reflecting shifts in this location over time
-
-For reference from Thorson, Pinsky, & Ward 2016:
-$$
-\text{Latitude}_{\text{COG}} = \frac{\sum_{i=1}^{n_s} \hat{d}(s_i) \cdot \text{Latitude}(s_i)}{\sum_{i=1}^{n_s} \hat{d}(s_i)} \qquad (\text{eqn } 2)
-$$
-
-where:
-* $n_s$ is the number of locations (e.g., grid cells) used to summarize a spatial domain,
-* $\hat{d}(s_i)$ is the predicted density at location $s_i$, and
-* $\text{Latitude}(s_i)$ is the latitude for location $s_i$.
-
-BUT - prediction grid could have unequal cell areas, so we weight by abundance $= \hat{d}(s_i) \times A_i$ (predicted density $\times$ cell area) :
-$$
-\text{X}_{\text{COG}} = \frac{\sum_{i=1}^{n_s} \hat{d}(s_i) \times A_i \times \text{X}(s_i)}{\sum_{i=1}^{n_s} \hat{d}(s_i) \times A_i} \qquad \text{Y}_{\text{COG}} = \frac{\sum_{i=1}^{n_s} \hat{d}(s_i) \times A_i \times \text{Y}(s_i)}{\sum_{i=1}^{n_s} \hat{d}(s_i) \times A_i}
-$$
-
-* $\text{X}(s_i)$ is the UTM Easting (longitude) for location $s_i$.
-* $\text{Y}(s_i)$ is the UTM Northing (latitude) for location $s_i$.
-* $\text{A}(s_i)$ is the Area for location $s_i$.
-* $\text{abundance} = \hat{d}(s_i) \times A_i$ is the Area for location $s_i$.
-
-
-```{r get-cog}
+#+
+#| label: get-cog
 cog_stat <- sim_stat_bind(
   abundance_by_group(sims, weighted_cols = c("X", "Y")),
   abundance_by_group(sims, weighted_cols = c("X", "Y"), by_region = FALSE)
@@ -508,8 +501,8 @@ cog_summary <- cog_lm |>
     prob_direction,
     units     = "km / year"
   )
-```
-```{r}
+
+#+
 #| fig-width: 7
 #| fig-height: 8
 make_cog_segments <- function(points_sf) {
@@ -618,21 +611,21 @@ ns <- ggplot(cog, aes(year, est_y)) +
   geom_point() +
   geom_linerange(aes(ymin = lwr_y, ymax = upr_y)) +
   facet_wrap(~ region)
-```
 
-#### Area occupied {#area-occupied}
+#' #### Area occupied {#area-occupied}
+#'
+#' Total area containing 90\% of a species' abundance/biomass: describing how spread out a population is and indicating expansion or contraction in regional occupancy through time
+#'
+#' Three ways to display it on the shiny app plot:
+#'
+#' -[x] Area used (%) (by regions)
+#'
+#' -[x] Area used (km2)
+#'
+#' -[x] Area Efficiency
 
-Total area containing 90\% of a species' abundance/biomass: describing how spread out a population is and indicating expansion or contraction in regional occupancy through time
-
-Three ways to display it on the shiny app plot:
-
--[x] Area used (%) (by regions)
-
--[x] Area used (km2)
-
--[x] Area Efficiency
-
-```{r area-occupied}
+#+
+#| label: area-occupied
 # Linear interpolation (approx) at each threshold, like is done for range edges,
 # rather than choosing the cell before (as in Halibut paper) or after the threshold is crossed
 thresholds <- c(50, 75, 90, 95)
@@ -675,9 +668,9 @@ transmute(
   )
 
 # @Note to self - as a species becomes less patchy (less aggregated), area efficiency should increase because it takes more area to hold X% of the population; dividing the area threshold by abundance standardises this effect from total abundance (i.e., without it, as total abundance increases it obviously takes more area to hold the same amount of individuals)
-```
 
-```{r plot-area-occupied}
+#+
+#| label: plot-area-occupied
 plot_area_metric <- function(df, colour_var, facet_var = NULL,
                              title = NULL,
                              boundary_year = last_historical_year) {
@@ -719,48 +712,47 @@ area_plots <- purrr::pmap(eao_metric_meta, \(metric, name, units) {
     scale_colour_manual(values = region_colours) +
     scale_fill_manual(values = region_colours)
 })
-```
 
-```{r plot-area-occupied-composite}
+#+
+#| label: plot-area-occupied-composite
 #| fig-width: 7
 #| fig-height: 10
 patchwork::wrap_plots(area_plots, ncol = 1) +
   patchwork::plot_layout(guides = "collect")
-```
 
-```{r plot-area-occupied-individual}
+#+
+#| label: plot-area-occupied-individual
 #| eval: false
 #| echo: false
 area_plots[[1]]
 area_plots[[2]]
 area_plots[[3]]
-```
 
+#' #### Range edge {#range-edge}
+#'
+#' * Change in the position of the southernmost (trailing, 5% quantile) range edge and northernmost (leading, 95% quantile) range edge of modeled species' distribution
+#'
+#' * Trailing edge (5% quantile): the latitude beyond which (southward) no more than
+#'
+#'   5% of the population's (density-weighted) abundance extends.
+#'
+#' * Leading edge (95% quantile): the latitude beyond which (northward) no more than
+#'   5% of the population's (density-weighted) abundance extends.
+#'
+#' * What is this really meaning when we have only a small part of the distribution??
+#'
+#' * Not calculated by region
+#'
+#'
+#' $$\frac{\sum_{i \le k} d_i A}{\sum_i d_i A} = \frac{A\sum_{i \le k} d_i}{A\sum_i d_i} = \frac{\sum_{i \le k} d_i}{\sum_i d_i}$$
+#' But we may have unequal area grid cells - e.g., the HBLL? Though realistically this might be the only case where this actually happens.
+#'
+#' So we need:
+#'
+#' $$\frac{\sum_{i \le k} d_i A}{\sum_i d_i A}$$
 
-#### Range edge {#range-edge}
-
-* Change in the position of the southernmost (trailing, 5% quantile) range edge and northernmost (leading, 95% quantile) range edge of modeled species' distribution
-
-* Trailing edge (5% quantile): the latitude beyond which (southward) no more than
-
-  5% of the population's (density-weighted) abundance extends.
-
-* Leading edge (95% quantile): the latitude beyond which (northward) no more than
-  5% of the population's (density-weighted) abundance extends.
-
-* What is this really meaning when we have only a small part of the distribution??
-
-* Not calculated by region
-
-
-$$\frac{\sum_{i \le k} d_i A}{\sum_i d_i A} = \frac{A\sum_{i \le k} d_i}{A\sum_i d_i} = \frac{\sum_{i \le k} d_i}{\sum_i d_i}$$
-But we may have unequal area grid cells - e.g., the HBLL? Though realistically this might be the only case where this actually happens.
-
-So we need:
-
-$$\frac{\sum_{i \le k} d_i A}{\sum_i d_i A}$$
-
-```{r range-edges}
+#+
+#| label: range-edges
 # step 1 - order spatial locations along specified axis (Y = N/S (N > S); X = E/W (W > E))
 # step 2 - calculate cumulative proportion of total density (for unequal area - abundance) along that axis
 # step 3 - Find positions where cumulative proportion equals target quantities (5%, 95%)
@@ -809,9 +801,9 @@ edge_summary <- bind_rows(
     prob_direction,
     units = "km / year"
   )
-```
 
-```{r approx-scratch}
+#+
+#| label: approx-scratch
 #| eval: false
 #| echo: false
 # @Note: no zero-abundance failsafe here, unlike sdmTMB's `if (total_dens > 0)` guard: https://github.com/pbs-assess/sdmTMB/blob/891d8e7f914759338ef91d078032ee85d2ed778b/R/get-range-edge.R#L201-L202
@@ -847,14 +839,12 @@ edge_summary <- bind_rows(
 # q = 1.00  | rule=1:   5310 | rule=2:   5310 | sdmTMB:   5310   <- exactly on the last point (== max), so NOT out of range -> not NA
 # q > 1.00  | rule=1:     NA | rule=2:   5310 | sdmTMB:     NA   <- only here does rule=1 give NA; but this doens't apply because we are looking at quantiles (so q <=1 )
 
-```
+#' #### Average depth {#average-depth}
+#'
+#' * Density-weighted average depth (50th percentile). Indicates changes in depth niche over time
 
-
-#### Average depth {#average-depth}
-
-* Density-weighted average depth (50th percentile). Indicates changes in depth niche over time
-
-```{r mean-depth}
+#+
+#| label: mean-depth
 # @Question - mean depth, not mean log_depth correct?
 depth_stat <- sim_stat_bind(
   abundance_by_group(sims, weighted_cols = "depth_m"),
@@ -890,13 +880,13 @@ depth_summary <- depth_lm |>
     prob_direction,
     units = "m / year"
   )
-```
 
-#### Outputs for shiny app indicator wheel {#shiny-outputs}
+#' #### Outputs for shiny app indicator wheel {#shiny-outputs}
+#'
+#' Note - these are results from simple linear models - the response has not been scaled with `scale()`.
 
-Note - these are results from simple linear models - the response has not been scaled with `scale()`.
-
-```{r, results=TRUE}
+#+
+#| results: markup
 
 bind_rows(
   density_summary,
@@ -918,5 +908,3 @@ bind_rows(
   kableExtra::column_spec(4, width = "1.3cm") |>
   kableExtra::column_spec(5, width = "1.7cm") |>
   kableExtra::column_spec(6, width = "1.7cm")
-
-```
