@@ -24,6 +24,10 @@ source(here::here("R", "functions.R"))
 # Subregion colours, named by the grid's `region` values (excludes "all")
 region_colours <- c("WCVI N" = "#0072B2", "WCVI S" = "#D55E00")
 
+#' ## Model and prediction grid {#inputs}
+#'
+#' Load the fitted model and build the prediction grid passed to `project()`.
+
 #+
 #| label: load-model-outputs
 model_name <- "dogfish-dgg-rw"
@@ -32,6 +36,11 @@ model_name <- "dogfish-dgg-rw"
 fit_path <- file.path(fit_dir, paste0(model_name, ".rds"))
 fit <- readRDS(fit_path)
 fit
+
+fit$data |> glimpse()
+unique(fit$data$year)
+
+last_historical_year <- max(fit$data$year) # use for centring so no ambiguity in lm trend intercept
 
 grid_covariates <- readRDS(file.path(model_input_dir, "grid-covariates.rds"))
 check_data_sources(fit = fit, grid_covariates = grid_covariates)
@@ -76,6 +85,7 @@ if (max(prediction_grid$year) < forecast_end_year) {
 region_polys <- grid |>
   group_by(region) |>
   summarise(.groups = "drop")
+region_layer <- geom_sf(data = region_polys, fill = NA, linewidth = 0.5)
 
 #' The grid is one set of cells held in two tables, joined by key. Only `grid`
 #' has geometry; everything else is a plain data.frame joined back to it for maps.
@@ -101,7 +111,7 @@ region_polys <- grid |>
 #' covariates, the chosen season is the distribution being described.
 #'
 #' * The grid can be historical-only (no years after the last fitted year); see
-#' `sim-draws` below.
+#' [Simulated draws](#sim-draws) below.
 #'
 #' * `fit` should be refittable from the inputs: `sdmTMB` objects saved under an
 #' older `sdmTMB` version can fail to reload. The script assumes the model was not
@@ -132,13 +142,7 @@ region_polys
 #' | `region`   | chr        | `region` values in the grid (e.g. `"3Ps"`)              |
 #' | `geometry` | POLYGON sf | dissolved grid cells, grid CRS                          |
 #'
-#'
-#' ### Data preparation {#data-preparation}
-
-#+
-region_layer <- geom_sf(data = region_polys, fill = NA, linewidth = 0.5)
-
-last_historical_year <- max(fit$data$year) # use for centring so no ambiguity in lm trend intercept
+#' ## Simulated draws {#sim-draws}
 
 #+
 #| label: questions
@@ -169,10 +173,13 @@ last_historical_year <- max(fit$data$year) # use for centring so no ambiguity in
 
 #+
 #| label: sim-draws
-# @Note: only safe to log if `observation_error = FALSE` because `simulate() returns the expected density plogis(η₁)·exp(η₂), which is strictly positive (plogis output cannot be 0). Zeros only come from the presence/absence draw when `observation_error = TRUE`.
+# @Note: only safe to log if `observation_error = FALSE` because `simulate()
+# returns the expected density plogis(η₁)·exp(η₂), which is strictly positive
+# (plogis output cannot be 0). Zeros only come from the presence/absence draw
+# when `observation_error = TRUE`.
 
-sims_re_path <- file.path(model_out_dir, paste0("sims_re-", model_name, "-matrix.qs2"))
-sims_fe_path <- file.path(model_out_dir, paste0("sims_fe-", model_name, "-matrix.qs2"))
+sims_re_path <- file.path(model_out_dir, paste0("sims_re-", model_name, "-matrix.rds"))
+sims_fe_path <- file.path(model_out_dir, paste0("sims_fe-", model_name, "-matrix.rds"))
 
 # project() aborts when `newdata` has no year after the fit's last year. For a
 # historical-only grid, append one throwaway future row and drop it after.
@@ -189,7 +196,7 @@ project_grid <- if (has_future) {
 }
 
 if (file.exists(sims_re_path)) {
-  sims_re <- qs2::qs_read(sims_re_path)
+  sims_re <- readRDS(sims_re_path)
 } else {
   set.seed(2026) # @Question - should we have set seed in project.sdmTMB?
   projections <- project(
@@ -213,11 +220,11 @@ if (file.exists(sims_re_path)) {
     last_historical_year,
     type = "re", model_name = model_name
   )
-  qs2::qs_save(sims_re, sims_re_path)
+  saveRDS(sims_re, sims_re_path)
 }
 
 # if (file.exists(sims_fe_path)) {
-#   sims_fe <- qs2::qs_read(sims_fe_path)
+#   sims_fe <- readRDS(sims_fe_path)
 # } else {
 #   set.seed(2026)
 #   projections_fe <- project(
@@ -242,13 +249,15 @@ if (file.exists(sims_re_path)) {
 #     last_historical_year,
 #     type = "fe", model_name = model_name
 #   )
-#   qs2::qs_save(sims_fe, sims_fe_path)
+#   saveRDS(sims_fe, sims_fe_path)
 # }
 
 sims <- sims_re
 # sims <- sims_fe
 
-#' Visualise the species distributions for the historical and full series.
+#' ## Predicted distribution {#predicted-distribution}
+#'
+#' Median predicted density every five years, across the historical and forecast periods.
 
 #+
 #| label: pred-cell
@@ -262,33 +271,68 @@ pred_cell <- sim_draw_slices(
 ) |>
   select(time_period, year, cell, region, draw, log_density)
 
+#' ::: {.panel-tabset}
+#'
+#' ### Map
+#'
+
 #+
 #| label: pred-map-full-series
 #| fig-width: 9
-#| fig-height: 13
-
-pred_cell |>
+#| fig-height: 5.5
+pred_map <- pred_cell |>
   filter(draw == "median") |>
   filter(year %in% seq(2005, 2040,  by = 5)) |>
   left_join(select(grid, cell, region), y = _, by = c("cell", "region")) |>
   tidyr::drop_na(log_density) |>
 ggplot() +
   geom_sf(aes(fill = exp(log_density), colour = exp(log_density))) +
-  scale_fill_viridis_c(name = "Density (kg / km2)",
-    # @todo: visually compare with the previous ggsidekick::fourth_root_power_trans() maps; tune sigma if needed
-    trans = scales::transform_pseudo_log(sigma = 1),
-    breaks = c(1, 50, 500, 5000),
-    option = "plasma"
+  scale_fill_viridis_c(
+    name = "Density (kg / km2)",
+    # trans = scales::transform_pseudo_log(sigma = 1),
+    trans = ggsidekick::fourth_root_power_trans(),
+    breaks = c(0, 1, 10, 100, 1000, 10000),
+    option = "plasma",
+    aesthetics = c("fill", "colour")
   ) +
-  scale_colour_viridis_c(name = "Density (kg / km2)",
-    # @todo: visually compare with the previous ggsidekick::fourth_root_power_trans() maps; tune sigma if needed
-    trans = scales::transform_pseudo_log(sigma = 1),
-    breaks = c(1, 50, 500, 5000),
-    option = "plasma"
-  ) +
-  # geom_sf(data = region_polys, fill = NA, linewidth = 0.5) +
-  facet_wrap(~ year, ncol = 4) +
-  theme(axis.text = element_blank(), axis.ticks = element_blank())
+  facet_wrap(~ year, ncol = 5) +
+  theme(axis.text = element_blank(), axis.ticks = element_blank(),
+    legend.position = "bottom",
+    legend.key.width = unit(0.1, "npc") # for a share of the plot width
+  )
+
+pred_map
+
+#' ### Colour-scale transforms
+#'
+#' Fourth-root vs pseudo-log colour scales on the same map.
+#'
+
+#+
+#| label: pred-map-compare-trans
+#| fig-width: 9
+#| fig-height: 15
+# tune sigma if needed
+compare_trans <- list(
+  "fourth root" = ggsidekick::fourth_root_power_trans(),
+  "pseudo-log (sigma = 1)" = scales::transform_pseudo_log(sigma = 1),
+  "pseudo-log (sigma = 10)" = scales::transform_pseudo_log(sigma = 10)
+)
+
+purrr::imap(compare_trans, \(trans, label) {
+  pred_map +
+    scale_fill_viridis_c(
+      name = "Density (kg / km2)",
+      trans = trans,
+      breaks = c(0, 1, 10, 100, 1000, 10000),
+      option = "plasma",
+      aesthetics = c("fill", "colour")
+    ) +
+    ggtitle(label)
+}) |>
+  patchwork::wrap_plots(ncol = 1)
+
+#' :::
 
 #+
 #| label: pred-cell-sf
@@ -300,7 +344,7 @@ pred_cell_sf <- pred_cell |>
   left_join(select(grid, cell, region), y = _, by = c("cell", "region")) |>
   tidyr::drop_na(density_km2)
 
-#' ### 3. Get shift indicators {#shift-indicators}
+#' ## Shift indicators {#shift-indicators}
 #'
 #' Below returns shift indicators by:
 #'
@@ -310,7 +354,7 @@ pred_cell_sf <- pred_cell |>
 #' This could be extended to included additional groupings - e.g., season. We could
 #' define a grouping vector above in the data prep.
 #'
-#' #### Density trend {#density-trend}
+#' ### Density trend {#density-trend}
 #'
 #' Trend in the average (per-cell) density over time as estimated by the model:
 #' describing whether the typical location holds more or fewer individuals (or
@@ -331,6 +375,8 @@ pred_cell_sf <- pred_cell |>
 
 #+
 #| label: abundance
+#| fig-width: 7
+#| fig-height: 4
 # @TODO: for lm trends, we aren't accounting for the AR1 process or propagating
 # uncertainty - or are we now doing this that we've moved to using nsims > 0?
 
@@ -369,15 +415,15 @@ density_summary <- ld_lm |>
 ld_all <- log_density_by_group(sims, by_region = FALSE) |>
   summarise_estimates(est_function = mean, probs = c(0.1, 0.9))
 
-ld_all |>
-ggplot() +
-  aes(x = year, y = est, ymin = lwr, ymax = upr, colour = region, fill = region) +
-  geom_line() +
-  geom_ribbon(colour = NA, alpha = 0.3) +
-  geom_vline(xintercept = last_historical_year, linetype = "dashed", colour = "grey30") +
-  scale_colour_manual(values = blues[["darkest"]]) +
-  scale_fill_manual(values = blues[["mid"]]) +
-  coord_cartesian(expand = FALSE)
+# ld_all |>
+# ggplot() +
+#   aes(x = year, y = est, ymin = lwr, ymax = upr, colour = region, fill = region) +
+#   geom_line() +
+#   geom_ribbon(colour = NA, alpha = 0.3) +
+#   geom_vline(xintercept = last_historical_year, linetype = "dashed", colour = "grey30") +
+#   scale_colour_manual(values = blues[["darkest"]]) +
+#   scale_fill_manual(values = blues[["mid"]]) +
+#   coord_cartesian(expand = FALSE)
 
 ld <- log_density_by_group(sims, by_region = FALSE)            # sim_stat: years x nsim
 ld_summary <- summarise_estimates(ld, est_function = mean, probs = c(0.1, 0.9))
@@ -393,13 +439,15 @@ ggplot(ld_summary, aes(x = year, y = est)) +
   coord_cartesian(expand = FALSE) +
   labs(x = "Year", y = "Average log density")
 
-#' #### Proportional abundance {#proportional-abundance}
+#' ### Proportional abundance {#proportional-abundance}
 #'
 #' The percentage of the total abundance/biomass that falls within a given region.
 #' Indicates changes in the relative contribution of a region to the overall abundance/biomass.
 
 #+
 #| label: proportional-abundance
+#| fig-width: 7
+#| fig-height: 4
 # @Question: best way to propagate uncertainty, since this is a ratio of two estimates? using nsim from same seed comparison does this?
 # - should we be getting the ratio from the nsim values?
 # Match each region row to its time_period x year "all" total so the ratio is taken draw-by-draw
@@ -448,7 +496,7 @@ ggplot(data = p_abund) +
   labs(x = "Year", y = "Proportion of total abundance", colour = "Region", fill = "Region") +
   geom_vline(xintercept = last_historical_year, linetype = "dashed", colour = "grey50")
 
-#' #### Centre of gravity {#centre-of-gravity}
+#' ### Centre of gravity {#centre-of-gravity}
 #'
 #' Abundance-weighted mean latitude and longitude of a species' distribution: describing the location of the centre of the distribution and reflecting shifts in this location over time
 #'
@@ -503,8 +551,7 @@ cog_summary <- cog_lm |>
   )
 
 #+
-#| fig-width: 7
-#| fig-height: 8
+#| label: cog-map-data
 make_cog_segments <- function(points_sf) {
   points_sf <- dplyr::arrange(points_sf, year)
   coords <- sf::st_coordinates(points_sf)
@@ -512,7 +559,9 @@ make_cog_segments <- function(points_sf) {
   if (n < 2) return(NULL)  # a single-year group has no segment to draw
   sf::st_sf(
     region      = points_sf$region[-n],
-    time_period = points_sf$time_period[-n],
+    # a segment belongs to the period it ends in, so the forecast arrows start
+    # from the last historical year
+    time_period = points_sf$time_period[-1],
     year        = points_sf$year[-n],
     year_end    = points_sf$year[-1],
     geometry = sf::st_sfc(
@@ -526,26 +575,26 @@ cog_sf <- cog |>
   gfplot::XY_to_sf(coords = c("est_x", "est_y"), crs_to = st_crs(pred_cell_sf))
 
 cog_segments_sf <- cog_sf |>
-  dplyr::group_split(region, time_period) |>
+  dplyr::group_split(region) |>
   purrr::map(make_cog_segments) |>
   purrr::compact() |>
-  purrr::reduce(rbind) |>
-  filter(region == "all")
+  purrr::reduce(rbind)
 
 prediction_background <- pred_cell_sf |>
   select(-region) |>
-  filter(year == last_historical_year | year == 2035)
+  # filter(year == last_historical_year | year == 2035)
+  filter(year == last_historical_year | year == 2026) # last forecast year available
 
 cog_plot <- ggplot() +
   geom_sf(data = pacea::bc_coast, fill = "grey90", linewidth = 0.2) +
   geom_sf(data = prediction_background, aes(fill = density_km2), alpha = 0.4, colour = NA) +
   scale_fill_viridis_c(
     # @todo: visually compare with the previous ggsidekick::fourth_root_power_trans() maps; tune sigma if needed
-    trans = scales::transform_pseudo_log(sigma = 1),
+    trans = scales::transform_pseudo_log(sigma = 10),
     labels = scales::label_number(scale_cut = scales::cut_short_scale()),
     guide = guide_colorbar(title.position = "top", barwidth = unit(3.5, "cm"), barheight = unit(0.3, "cm"))
   ) +
-  geom_sf(data = cog_segments_sf, aes(colour = year), linewidth = 0.8,
+  geom_sf(data = filter(cog_segments_sf, region == "all"), aes(colour = year), linewidth = 0.8,
         arrow = grid::arrow(length = unit(0.18, "cm"), type = "closed")) +
   geom_sf_text(
     data = cog_sf |> filter(region == "all") |> slice_max(year, by = time_period),
@@ -557,6 +606,10 @@ cog_plot <- ggplot() +
   gfplot::coord_sf_auto(pred_cell_sf) +
   facet_grid(region ~ time_period)
 
+#+
+#| label: cog-map
+#| fig-width: 7
+#| fig-height: 4
 cog_plot +
   theme(
     legend.position = "top",
@@ -571,8 +624,7 @@ cog_plot +
      guide = guide_colorbar(barwidth = unit(3.5, "cm"), barheight = unit(0.25, "cm"))
   ) +
     scale_fill_viridis_c(
-    # @todo: visually compare with the previous ggsidekick::fourth_root_power_trans() maps; tune sigma if needed
-    trans = scales::transform_pseudo_log(sigma = 1),
+    trans = scales::transform_pseudo_log(sigma = 10), # @todo: visually compare with fourth_root_power_trans() maps; tune sigma if needed
     labels = scales::label_number(scale_cut = scales::cut_short_scale()),
     guide = "none") +
     labs(colour = "Year") +
@@ -581,26 +633,31 @@ cog_plot +
        plot.title = element_blank()
     )
 
-fig_dir <- here::here('presentations', 'figs')
-dir.create(fig_dir, showWarnings = FALSE, recursive = TRUE)
-ggsave(file.path(fig_dir, "cog-dogfish-eg.png"),
-  width = 6.5, height = 3.75
-  )
+# fig_dir <- here::here('presentations', 'figs')
+# dir.create(fig_dir, showWarnings = FALSE, recursive = TRUE)
+# ggsave(file.path(fig_dir, "cog-dogfish-eg.png"),
+#   width = 6.5, height = 3.75
+#   )
 
+#+
+#| label: cog-map-by-region
+#| fig-width: 7
+#| fig-height: 9
 ggplot() +
   geom_sf(data = pacea::bc_coast, fill = "grey90", linewidth = 0.2) +
   geom_sf(data = prediction_background, aes(fill = density_km2), alpha = 0.4, colour = NA) +
   scale_fill_viridis_c(trans = "log10") +
   geom_sf(data = cog_segments_sf, aes(colour = year), linewidth = 0.8,
         arrow = grid::arrow(length = unit(0.18, "cm"), type = "closed")) +
-  geom_sf(data = cog_sf |> slice_max(year), aes(colour = year), size = 3) +
+  geom_sf(data = cog_sf |> slice_max(year, by = c(region, time_period)), aes(colour = year), size = 3) +
   scale_colour_viridis_c(option = "magma", end = 0.7) +
   region_layer +
   labs(colour = "Year", title = "Centre of gravity trajectory, Pacific Spiny Dogfish (WCVI)") +
   gfplot::coord_sf_auto(pred_cell_sf) +
   facet_grid(region ~ time_period)
 
-
+#+
+#| label: cog-axis-plots
 # These are not plotted right now but we could print them
 ew <- ggplot(cog, aes(year, est_x)) +
   geom_point() +
@@ -612,17 +669,254 @@ ns <- ggplot(cog, aes(year, est_y)) +
   geom_linerange(aes(ymin = lwr_y, ymax = upr_y)) +
   facet_wrap(~ region)
 
-#' #### Area occupied {#area-occupied}
+#' #### Centre of gravity with uncertainty {#cog-uncertainty}
+#'
+#' An alternative display of the same full-domain ("all") CoG estimates, adding the 95% intervals.
+#' The forecast intervals widen under the random walk,
+#' which the arrow maps above don't show.
+#' The background is one year of median density (`r last_historical_year`),
+#' drawn as tiles at the cell centroids rather than polygons to keep the interactive version light.
+#'
+#' ::: {.panel-tabset}
+#'
+#' ##### Static
+#'
+#' For presentations: the trajectory map, with intervals at the first, last historical, and last forecast years,
+#' next to easting and northing through time.
+#' The time series are re-centred on the historical mean,
+#' so the intervals are on the position, not on the change.
+
+#+
+#| label: cog-display-data
+# CoG and grid X/Y are UTM km; the maps are drawn in UTM metres to match coord_sf()
+cog_display <- cog |>
+  filter(region == "all") |>
+  mutate(across(matches("^(est|lwr|upr)_[xy]$"), \(v) v * 1000))
+
+# Forecast path starts at the last historical point so the two periods join up
+cog_path <- bind_rows(
+  cog_display,
+  cog_display |>
+    filter(year == last_historical_year) |>
+    mutate(time_period = factor("forecast", levels = levels(cog$time_period)))
+)
+
+# Re-centring subtracts a constant from the position and its interval; it is
+# not an interval on the change from the historical mean
+cog_position <- cog |>
+  filter(region == "all") |>
+  tidyr::pivot_longer(matches("^(est|lwr|upr|se)_[xy]$"),
+                      names_to = c(".value", "axis"), names_sep = "_") |>
+  mutate(across(c(est, lwr, upr), \(v) v - mean(est[time_period == "historical"])),
+         .by = axis) |>
+  mutate(axis = if_else(axis == "x", "Easting", "Northing"))
+
+# As for cog_path: the forecast line and ribbon start from the last historical year
+cog_position_joined <- bind_rows(
+  cog_position,
+  cog_position |>
+    filter(year == last_historical_year) |>
+    mutate(time_period = factor("forecast", levels = levels(cog$time_period)))
+)
+
+# Full cells are square, so the largest area gives the cell size. Split cells
+# share the parent cell's X/Y and density, so keep one row per cell.
+cell_size_km <- sqrt(max(grid$area))
+cog_background <- pred_cell |>
+  filter(draw == "median", year == last_historical_year) |>
+  distinct(cell, .keep_all = TRUE) |>
+  left_join(sf::st_drop_geometry(grid) |> distinct(cell, X, Y), by = "cell") |>
+  mutate(
+    # Snap centroids to the cell lattice: floating-point noise in X/Y otherwise
+    # makes plotly build a huge, mostly empty heatmap matrix (~7 MB vs ~0.25 MB)
+    across(c(X, Y), \(v) (min(v) + round((v - min(v)) / cell_size_km) * cell_size_km) * 1000),
+    density_km2 = exp(log_density)
+  )
+
+# Cropping the coast also keeps the plotly widget small
+coast <- pacea::bc_coast |>
+  sf::st_transform(sf::st_crs(pred_cell_sf)) |>
+  sf::st_crop(sf::st_buffer(sf::st_as_sfc(sf::st_bbox(pred_cell_sf)), 50000))
+
+cog_background_layers <- list(
+  geom_tile(data = cog_background, aes(X, Y, fill = density_km2),
+            width = cell_size_km * 1000, height = cell_size_km * 1000, alpha = 0.5),
+  geom_sf(data = coast, fill = "grey90", linewidth = 0.2),
+  scale_fill_viridis_c(
+    trans = scales::transform_pseudo_log(sigma = 10),
+    breaks = scales::breaks_log(n = 4),
+    labels = scales::label_number(accuracy = 1, scale_cut = scales::cut_short_scale()),
+    name = paste0("Density (", last_historical_year, ")")
+  )
+)
+
+#+
+#| label: cog-map-static
+#| fig-width: 9
+#| fig-height: 5.5
+# Intervals only at key years: crosses at every year overlap into a blur
+cog_key_years <- filter(cog_display, year %in% c(min(year), last_historical_year, max(year)))
+
+cog_map_ci <- ggplot(cog_display) +
+  cog_background_layers +
+  geom_segment(data = cog_key_years,
+               aes(x = lwr_x, xend = upr_x, y = est_y, yend = est_y, colour = year)) +
+  geom_segment(data = cog_key_years,
+               aes(x = est_x, xend = est_x, y = lwr_y, yend = upr_y, colour = year)) +
+  geom_path(data = cog_path, aes(est_x, est_y, linetype = time_period), colour = "grey30") +
+  geom_point(aes(est_x, est_y, colour = year, shape = time_period), size = 1.6) +
+  geom_text(data = filter(cog_display, year %in% range(year)),
+            aes(est_x, est_y, label = year), size = 3, vjust = -0.8, hjust = -0.1) +
+  scale_colour_viridis_c(option = "magma", end = 0.7, breaks = scales::breaks_pretty(n = 4)) +
+  scale_shape_manual(values = c(historical = 16, forecast = 21)) +
+  labs(colour = "Year", shape = NULL, linetype = NULL, x = NULL, y = NULL) +
+  guides(
+    fill = guide_colourbar(position = "bottom", direction = "horizontal",
+                           theme = theme(legend.title.position = "top",
+                                         legend.key.width = unit(3.5, "cm"))),
+    colour = guide_colourbar(position = "bottom", direction = "horizontal",
+                             theme = theme(legend.title.position = "top",
+                                           legend.key.width = unit(3.5, "cm"))),
+    shape = guide_legend(position = "top"),
+    linetype = guide_legend(position = "top")
+  ) +
+  gfplot::coord_sf_auto(pred_cell_sf)
+
+cog_position_plot <- ggplot(cog_position, aes(year, est)) +
+  geom_hline(yintercept = 0, colour = "grey70") +
+  geom_vline(xintercept = last_historical_year + 0.5, linetype = "dashed", colour = "grey50") +
+  geom_ribbon(data = cog_position_joined,
+              aes(ymin = lwr, ymax = upr, fill = time_period), alpha = 0.3) +
+  geom_line(data = cog_position_joined, aes(linetype = time_period)) +
+  geom_point(aes(shape = time_period), size = 1.2) +
+  scale_shape_manual(values = c(historical = 16, forecast = 21), guide = "none") +
+  scale_linetype_discrete(guide = "none") +
+  scale_fill_manual(values = c(historical = "grey50", forecast = "#D55E00"), guide = "none") +
+  facet_wrap(~ axis, ncol = 1) +
+  labs(x = NULL, y = "Position relative to historical mean (km)")
+
+cog_static <- cog_map_ci + cog_position_plot +
+  plot_layout(widths = c(1.3, 1)) &
+  theme(legend.margin = margin(0, 0, 0, 0), legend.box.spacing = unit(2, "pt"))
+cog_static
+
+# ggsave(file.path(fig_dir, "cog-uncertainty-dogfish-eg.png"), cog_static,
+#   width = 9, height = 5.5
+#   )
+
+#' ##### Interactive
+#'
+#' Press play or drag the slider to step through years.
+#' The point and cross show that year's CoG and 95% interval;
+#' the solid (historical) and dashed (forecast) line is the full trajectory.
+#' Hover over the point for its values.
+
+#+
+#| label: cog-map-interactive
+#| results: markup
+#| fig-width: 7
+#| fig-height: 6
+cog_hover <- cog_display |>
+  mutate(hover = sprintf(
+    "%d (%s)<br>Easting: %.0f km [%.0f, %.0f]<br>Northing: %.0f km [%.0f, %.0f]",
+    year, time_period, est_x / 1000, lwr_x / 1000, upr_x / 1000,
+    est_y / 1000, lwr_y / 1000, upr_y / 1000
+  ))
+
+# Each year's density is drawn as a PNG layout image rather than a heatmap:
+# plotly can only animate a heatmap with redraw = TRUE, which blanks the tiles
+# every frame, but it swaps layout images without a redraw (~13 KB per year).
+# One colour scale spans all years, so colour changes are real density changes.
+cog_bg_cells <- pred_cell |>
+  filter(draw == "median") |>
+  distinct(cell, year, .keep_all = TRUE) |>
+  left_join(sf::st_drop_geometry(grid) |> distinct(cell, X, Y), by = "cell") |>
+  mutate(col = round((X - min(X)) / cell_size_km) + 1,
+         row = round((max(Y) - Y) / cell_size_km) + 1,
+         density_km2 = exp(log_density))
+
+cog_bg_trans <- scales::transform_pseudo_log(sigma = 10)
+cog_bg_limits <- cog_bg_trans$transform(range(cog_bg_cells$density_km2))
+cog_bg_pal <- scales::col_numeric(viridisLite::viridis(256), domain = cog_bg_limits)
+cog_bg_dims <- c(nrow = max(cog_bg_cells$row), ncol = max(cog_bg_cells$col))
+
+cog_bg_images <- cog_bg_cells |>
+  split(~ year) |>
+  purrr::map(\(d) {
+    m <- matrix("transparent", cog_bg_dims[["nrow"]], cog_bg_dims[["ncol"]])
+    m[cbind(d$row, d$col)] <- cog_bg_pal(cog_bg_trans$transform(d$density_km2))
+    # x/y are the top-left corner of the top-left cell, in metres
+    list(source = plotly::raster2uri(as.raster(m)), xref = "x", yref = "y",
+         x = (min(cog_bg_cells$X) - cell_size_km / 2) * 1000,
+         y = (max(cog_bg_cells$Y) + cell_size_km / 2) * 1000,
+         sizex = cog_bg_dims[["ncol"]] * cell_size_km * 1000,
+         sizey = cog_bg_dims[["nrow"]] * cell_size_km * 1000,
+         sizing = "stretch", xanchor = "left", yanchor = "top",
+         opacity = 0.5, layer = "below")
+  })
+
+# Images have no legend, so an invisible marker trace draws the colour bar
+# Log breaks from the near-zero minimum land below the pseudo-log's visible range
+cog_bg_breaks <- c(0, 10^seq_len(floor(log10(max(cog_bg_cells$density_km2)))))
+cog_bg_legend <- list(
+  type = "scatter", mode = "markers", x = c(NA, NA), y = c(NA, NA),
+  hoverinfo = "skip", showlegend = FALSE,
+  marker = list(
+    color = cog_bg_limits, cmin = cog_bg_limits[1], cmax = cog_bg_limits[2],
+    colorscale = purrr::map2(seq(0, 1, length.out = 11),
+                             viridisLite::viridis(11), list),
+    showscale = TRUE,
+    colorbar = list(
+      title = list(text = "Density"),
+      tickvals = cog_bg_trans$transform(cog_bg_breaks),
+      ticktext = scales::label_number(accuracy = 1,
+                                      scale_cut = scales::cut_short_scale())(cog_bg_breaks),
+      tickfont = list(size = 12), len = 0.5, thickness = 15
+    )
+  )
+)
+
+# `frame` and `text` are plotly aesthetics; ggplot2 warns that it ignores them
+cog_map_frames <- suppressWarnings(
+  ggplot(cog_hover) +
+    geom_sf(data = coast, fill = "grey90", linewidth = 0.2) +
+    geom_path(data = cog_path, aes(est_x, est_y, linetype = time_period),
+              colour = "grey40", linewidth = 0.4) +
+    # plotly needs xend/yend given explicitly
+    geom_segment(aes(x = lwr_x, xend = upr_x, y = est_y, yend = est_y, frame = year),
+                 colour = "#D55E00") +
+    geom_segment(aes(x = est_x, xend = est_x, y = lwr_y, yend = upr_y, frame = year),
+                 colour = "#D55E00") +
+    geom_point(aes(est_x, est_y, frame = year, text = hover), colour = "#D55E00", size = 3) +
+    labs(linetype = NULL, x = NULL, y = NULL) +
+    gfplot::coord_sf_auto(pred_cell_sf)
+)
+
+cog_widget <- plotly::ggplotly(cog_map_frames, tooltip = "text") |>
+  plotly::animation_opts(frame = 500, transition = 0, redraw = FALSE) |>
+  plotly::animation_slider(currentvalue = list(prefix = "Year: ")) |>
+  plotly::plotly_build()
+
+# Appended last so the frames' trace indices are unchanged
+cog_widget$x$data <- c(cog_widget$x$data, list(cog_bg_legend))
+cog_widget$x$layout$images <- list(cog_bg_images[[1]])
+cog_widget$x$frames <- purrr::map(cog_widget$x$frames, \(f) {
+  f$layout <- list(images = list(cog_bg_images[[f$name]]))
+  f
+})
+cog_widget
+
+#' :::
+
+#' ### Area occupied {#area-occupied}
 #'
 #' Total area containing 90\% of a species' abundance/biomass: describing how spread out a population is and indicating expansion or contraction in regional occupancy through time
 #'
 #' Three ways to display it on the shiny app plot:
 #'
-#' -[x] Area used (%) (by regions)
-#'
-#' -[x] Area used (km2)
-#'
-#' -[x] Area Efficiency
+#' - [x] Area used (%) (by regions)
+#' - [x] Area used (km2)
+#' - [x] Area Efficiency
 
 #+
 #| label: area-occupied
@@ -716,7 +1010,7 @@ area_plots <- purrr::pmap(eao_metric_meta, \(metric, name, units) {
 #+
 #| label: plot-area-occupied-composite
 #| fig-width: 7
-#| fig-height: 10
+#| fig-height: 8
 patchwork::wrap_plots(area_plots, ncol = 1) +
   patchwork::plot_layout(guides = "collect")
 
@@ -728,12 +1022,11 @@ area_plots[[1]]
 area_plots[[2]]
 area_plots[[3]]
 
-#' #### Range edge {#range-edge}
+#' ### Range edge {#range-edge}
 #'
 #' * Change in the position of the southernmost (trailing, 5% quantile) range edge and northernmost (leading, 95% quantile) range edge of modeled species' distribution
 #'
 #' * Trailing edge (5% quantile): the latitude beyond which (southward) no more than
-#'
 #'   5% of the population's (density-weighted) abundance extends.
 #'
 #' * Leading edge (95% quantile): the latitude beyond which (northward) no more than
@@ -839,12 +1132,14 @@ edge_summary <- bind_rows(
 # q = 1.00  | rule=1:   5310 | rule=2:   5310 | sdmTMB:   5310   <- exactly on the last point (== max), so NOT out of range -> not NA
 # q > 1.00  | rule=1:     NA | rule=2:   5310 | sdmTMB:     NA   <- only here does rule=1 give NA; but this doens't apply because we are looking at quantiles (so q <=1 )
 
-#' #### Average depth {#average-depth}
+#' ### Average depth {#average-depth}
 #'
 #' * Density-weighted average depth (50th percentile). Indicates changes in depth niche over time
 
 #+
 #| label: mean-depth
+#| fig-width: 9
+#| fig-height: 3.5
 # @Question - mean depth, not mean log_depth correct?
 depth_stat <- sim_stat_bind(
   abundance_by_group(sims, weighted_cols = "depth_m"),
@@ -881,7 +1176,7 @@ depth_summary <- depth_lm |>
     units = "m / year"
   )
 
-#' #### Outputs for shiny app indicator wheel {#shiny-outputs}
+#' ## Summary for the Shiny indicator wheel {#shiny-outputs}
 #'
 #' Note - these are results from simple linear models - the response has not been scaled with `scale()`.
 
