@@ -29,7 +29,7 @@ median).
 | 0 | `R/00-settings.R` | Directory paths and plot theme, sourced by every stage |
 | 1 | `R/01-data-prep.R` (spin script) | Survey sets with covariates, and raw covariates for each grid cell over the historical + projection years (`grid-covariates.rds`) |
 | 2 | `R/02-fit-model.R` | Fitted sdmTMB models (`model-outputs/fits/*.rds`); historical prediction maps |
-| 3 | `R/03-get-shift-indicators.qmd` | Simulation draws from `project()` (`model-outputs/sims_*.qs2`) and indicator summaries; renders to HTML |
+| 3 | `R/03-get-shift-indicators.R` | Simulation draws from `project()` (`model-outputs/sims_*.qs2`) and indicator summaries; renders to HTML |
 
 How the demo inputs feed the pipeline (rectangles are scripts, rounded boxes
 are files, dashed lines are optional or alternative inputs):
@@ -74,7 +74,7 @@ flowchart TD
     gcov -.->|prediction grid| p02
 
     subgraph s3["3 · Shift indicators"]
-        p03["03-get-shift-indicators.qmd<br/>project() → indicators"] --> sims(["model-outputs/sims_*-matrix.qs2<br/>(cached draws)"])
+        p03["03-get-shift-indicators.R<br/>project() → indicators"] --> sims(["model-outputs/sims_*-matrix.qs2<br/>(cached draws)"])
         p03 --> report(["rendered report (HTML)<br/>indicator plots and tables"])
     end
     fits --> p03
