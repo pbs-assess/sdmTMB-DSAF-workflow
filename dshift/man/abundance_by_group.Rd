@@ -4,7 +4,7 @@
 \alias{abundance_by_group}
 \title{Calculate abundance totals and abundance-weighted means across simulation draws}
 \usage{
-abundance_by_group(sims, weighted_cols = NULL, by_region = TRUE)
+abundance_by_group(sims, weighted_cols = NULL, by = "region")
 }
 \arguments{
 \item{sims}{A \code{sim_draws} object (see \code{\link[=make_sim_draws]{make_sim_draws()}}).}
@@ -14,15 +14,17 @@ the abundance-weighted mean of (e.g. \code{c("X", "Y")} for centre of
 gravity, \code{"depth_m"} for mean depth). \code{NULL} (default) returns only
 \code{total_abundance}.}
 
-\item{by_region}{If \code{FALSE}, aggregates over the full domain (\code{region}
-collapsed to \code{"all"} in the grouping key, see \code{\link[=group_key]{group_key()}}).
-Call once with \code{TRUE} and once with \code{FALSE} and combine with
-\code{\link[=sim_stat_bind]{sim_stat_bind()}} to get both by-region and full-domain totals in one
-\code{sim_stat}.}
+\item{by}{Character vector of \code{sims$grid} columns to group by besides
+\code{time_period} and \code{year} (see \code{\link[=group_key]{group_key()}}): \code{"region"} (default), a
+coarser unit added to the grid (e.g. \code{"stock"}), or \code{NULL} for the full
+domain (\code{region} collapsed to \code{"all"}). Call once with \code{by = "region"} and once with \code{by = NULL} and combine
+with \code{\link[=sim_stat_bind]{sim_stat_bind()}} to get both by-region and full-domain totals in
+one \code{sim_stat}.}
 }
 \value{
 A \code{sim_stat} object: \code{key} has the grouping columns
-(\code{time_period}, \code{region} (if \code{by_region}), \code{year}), one row per group;
+(\code{time_period}, the \code{by} columns (\code{region = "all"} if \code{NULL}), \code{year}),
+one row per group;
 \code{mats} has \code{total_abundance} and one entry per \code{weighted_cols} column,
 each a \verb{groups x nsim} matrix.
 }

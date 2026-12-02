@@ -4,7 +4,7 @@
 \alias{get_range_edge_sims}
 \title{Range-edge position across simulation draws (matrix-native)}
 \usage{
-get_range_edge_sims(sims, rank_var, quantiles, by_region = FALSE)
+get_range_edge_sims(sims, rank_var, quantiles, by = NULL)
 }
 \arguments{
 \item{sims}{A \code{sim_draws} object.}
@@ -15,14 +15,16 @@ get_range_edge_sims(sims, rank_var, quantiles, by_region = FALSE)
 \item{quantiles}{Named numeric vector of target cumulative-abundance
 quantiles, e.g. \code{c(trailing = 0.05, leading = 0.95)}.}
 
-\item{by_region}{If \code{TRUE}, computes edges separately per region;
-default \code{FALSE} matches historical usage (range edge computed over the
-full domain only).}
+\item{by}{Grouping columns, as in \code{\link[=abundance_by_group]{abundance_by_group()}}. Defaults to
+\code{NULL}, the edges of the full surveyed range, since a range edge is
+usually a whole-population property; use e.g. \code{by = "stock"} for
+separate edges per population. Grouping by management \code{region} gives
+the edges of each region's share of the distribution, not range edges.}
 }
 \value{
-A \code{sim_stat} object: \code{key} has \code{time_period}, \code{region} (if
-\code{by_region}), \code{year}, \code{edge}, one row per group x quantile; \code{mats} has
-a single \verb{\{rank_var\}_edge} entry, a \verb{nrow(key) x nsim} matrix.
+A \code{sim_stat} object: \code{key} has \code{time_period}, the \code{by} columns
+(\code{region = "all"} if \code{NULL}), \code{year}, \code{edge}, one row per group x
+quantile; \code{mats} has a single \verb{\{rank_var\}_edge} entry, a \verb{nrow(key) x nsim} matrix.
 }
 \description{
 Density-independent sort key (\code{rank_var}, e.g. \code{X}/\code{Y}) doesn't vary by

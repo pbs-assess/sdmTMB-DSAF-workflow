@@ -121,7 +121,7 @@ log_density <- return_density(projections, fit, log = TRUE)
 sims_new <- make_sim_draws(prediction_grid, log_density, last_historical_year)
 
 abund_region_new <- abundance_by_group(sims_new)
-abund_all_raw_new <- abundance_by_group(sims_new, by_region = FALSE)
+abund_all_raw_new <- abundance_by_group(sims_new, by = NULL)
 a_stat_new <- sim_stat_bind(abund_region_new, abund_all_raw_new)
 
 idx_all <- match(
@@ -135,21 +135,21 @@ prop_stat_new <- sim_stat(
 
 cog_stat_new <- sim_stat_bind(
   abundance_by_group(sims_new, weighted_cols = c("X", "Y")),
-  abundance_by_group(sims_new, weighted_cols = c("X", "Y"), by_region = FALSE)
+  abundance_by_group(sims_new, weighted_cols = c("X", "Y"), by = NULL)
 )
 names(cog_stat_new$mats) <- c("total_abundance", "x", "y")
 cog_stat_new$mats$total_abundance <- NULL
 
 d_stat_new <- sim_stat_bind(
   abundance_by_group(sims_new, weighted_cols = "depth_m"),
-  abundance_by_group(sims_new, weighted_cols = "depth_m", by_region = FALSE)
+  abundance_by_group(sims_new, weighted_cols = "depth_m", by = NULL)
 )
 names(d_stat_new$mats) <- c("total_abundance", "mean_depth")
 d_stat_new$mats$total_abundance <- NULL
 
 eao_stat_new <- sim_stat_bind(
   get_area_occupied_sims(sims_new, thresholds),
-  get_area_occupied_sims(sims_new, thresholds, by_region = FALSE)
+  get_area_occupied_sims(sims_new, thresholds, by = NULL)
 )
 
 range_ns_stat_new <- get_range_edge_sims(sims_new, rank_var = Y, quantiles = range_edge_quantiles)

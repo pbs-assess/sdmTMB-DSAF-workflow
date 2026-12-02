@@ -4,13 +4,15 @@
 \alias{log_density_by_group}
 \title{Mean log density across simulation draws (matrix-native)}
 \usage{
-log_density_by_group(sims, by_region = TRUE)
+log_density_by_group(sims, by = "region")
 }
 \arguments{
 \item{sims}{A \code{sim_draws} object (see \code{\link[=make_sim_draws]{make_sim_draws()}}).}
 
-\item{by_region}{If \code{FALSE}, aggregates over the full domain (see
-\code{\link[=group_key]{group_key()}}), deduplicating split cells first (see above).}
+\item{by}{Character vector of \code{sims$grid} columns to group by besides
+\code{time_period} and \code{year} (see \code{\link[=group_key]{group_key()}}): \code{"region"} (default), a
+coarser unit added to the grid (e.g. \code{"stock"}), or \code{NULL} for the full
+domain (\code{region} collapsed to \code{"all"}).}
 }
 \value{
 A \code{sim_stat} object: \code{key} has the grouping columns; \code{mats} has a
@@ -27,9 +29,12 @@ rather than broad-based spatial spread.
 \details{
 Cells split across regions (see \code{01-data-prep}'s N/S WCVI split)
 contribute one row per region but keep the parent \code{cell} id and identical
-\code{log_density} in every half. That's correct for \code{by_region = TRUE} (each
-half legitimately represents that region's share of the cell), but with
-\code{by_region = FALSE} both halves fall into the same domain-wide group and
-would otherwise be double-counted in an unweighted per-cell mean -- so the
-full-domain case dedupes to one row per physical (\code{cell}, \code{year}) first.
+\code{log_density} in every half. Grouped by \code{region}, each half legitimately
+represents that region's share of the cell; but when both halves fall into
+the same group (the full domain, or a coarser unit like a stock spanning
+both regions) they would be double-counted in an unweighted per-cell mean --
+so rows are first deduplicated to one per physical \code{cell} within each group
+(\code{cell} + grouping columns). This needs the cell id in a column named
+\code{cell}; without one, no deduplication is done, with a warning when \code{by}
+doesn't include \code{region} and the grid has more than one region.
 }

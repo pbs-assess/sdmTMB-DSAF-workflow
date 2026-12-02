@@ -13,11 +13,24 @@ make_sim_draws(
 )
 }
 \arguments{
-\item{prediction_grid}{The \code{newdata} grid used to generate \code{log_density}
-(row order must match \code{log_density}'s rows) -- one row per cell x
-region x year. Must contain \code{year}, \code{area} (km², per region piece for
-split cells), and \code{region}, the reporting unit indicators are grouped by
-(rename e.g. \code{NAFOdiv} to \code{region} before calling).}
+\item{prediction_grid}{The \code{newdata} grid passed to \code{project()} to
+generate \code{log_density}, unmodified: rows must be in the same order
+(only the row count is checked). Indicators assume one row per
+cell x region x year; any other dimension (e.g. season) must be
+named in \code{by}, or its rows are summed within each group. Columns
+(rename before calling if needed):
+\itemize{
+\item \code{year} (required).
+\item \code{area} (required): km², per region piece for split cells.
+\item \code{region} (optional): the default reporting unit indicators are
+grouped by, e.g. NAFO division. If absent, the whole grid is treated
+as one region, \code{"all"}, the same label used for \code{by = NULL}.
+\item \code{cell} (optional): id of the physical grid cell, needed only if some
+cells are split across regions. Split pieces share it, so it is not
+unique per row. \code{\link[=log_density_by_group]{log_density_by_group()}} uses it to avoid
+double-counting split cells when they fall into the same group.
+\item Other grouping columns (e.g. \code{stock}) can be added and passed as \code{by}.
+}}
 
 \item{log_density}{Log-scale density matrix, one row per \code{prediction_grid}
 row and one column per simulation draw. For sdmTMB, this is

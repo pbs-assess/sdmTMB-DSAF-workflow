@@ -14,7 +14,7 @@ A single \code{sim_stat} with \code{key}/\code{mats} row-bound across inputs.
 }
 \description{
 The row-wise analogue of \code{dplyr::bind_rows()} for \code{sim_stat} objects --
-e.g. combining a by-region call with a full-domain (\code{by_region = FALSE})
+e.g. combining a by-region call with a full-domain (\code{by = NULL})
 call into one result, as described in \code{\link[=abundance_by_group]{abundance_by_group()}}'s docs.
 \code{\link[=group_key]{group_key()}} already labels the full-domain result's \code{region} as
 \code{"all"}, so no relabelling is needed before binding.

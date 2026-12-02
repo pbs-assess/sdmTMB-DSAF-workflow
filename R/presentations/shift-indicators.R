@@ -33,12 +33,12 @@ interval_probs <- c(0.1, 0.9) # 80% simulation interval, as in the other slide f
 
 # Abundance: mean log density rather than summed abundance -- the sum is
 # dominated by a few extreme cells in each draw (see jensens-inequality.R).
-abundance <- log_density_by_group(sims, by_region = FALSE) |>
+abundance <- log_density_by_group(sims, by = NULL) |>
   summarise_estimates(est_function = mean, probs = interval_probs) |>
   transmute(year, est, lwr, upr, series = "all", panel = "Mean log density")
 
-abund_region <- abundance_by_group(sims, by_region = TRUE)
-abund_all <- abundance_by_group(sims, by_region = FALSE)
+abund_region <- abundance_by_group(sims, by = "region")
+abund_all <- abundance_by_group(sims, by = NULL)
 idx_all <- match(
   interaction(abund_region$key$time_period, abund_region$key$year, drop = TRUE),
   interaction(abund_all$key$time_period, abund_all$key$year, drop = TRUE)
@@ -50,7 +50,7 @@ prop_abundance <- sim_stat(
   summarise_estimates(probs = interval_probs) |>
   transmute(year, est, lwr, upr, series = region, panel = "Proportion of total abundance")
 
-cog <- abundance_by_group(sims, weighted_cols = c("X", "Y"), by_region = FALSE)
+cog <- abundance_by_group(sims, weighted_cols = c("X", "Y"), by = NULL)
 names(cog$mats) <- c("total_abundance", "x", "y")
 cog$mats$total_abundance <- NULL
 centre_of_gravity <- summarise_estimates(cog, probs = interval_probs) |>
@@ -64,14 +64,14 @@ centre_of_gravity <- summarise_estimates(cog, probs = interval_probs) |>
     panel = if_else(coord == "x", "Easting (km)", "Northing (km)")
   )
 
-area_occupied <- get_area_occupied_sims(sims, thresholds = 90, by_region = FALSE) |>
+area_occupied <- get_area_occupied_sims(sims, thresholds = 90, by = NULL) |>
   summarise_estimates(probs = interval_probs) |>
   transmute(
     year, est = est_area_threshold, lwr = lwr_area_threshold, upr = upr_area_threshold,
     series = "all", panel = "Area containing 90% of abundance (km²)"
   )
 
-depth <- abundance_by_group(sims, weighted_cols = "depth_m", by_region = FALSE)
+depth <- abundance_by_group(sims, weighted_cols = "depth_m", by = NULL)
 names(depth$mats) <- c("total_abundance", "mean_depth")
 depth$mats$total_abundance <- NULL
 mean_depth <- summarise_estimates(depth, probs = interval_probs) |>

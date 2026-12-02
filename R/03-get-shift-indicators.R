@@ -381,15 +381,15 @@ pred_cell_sf <- pred_cell |>
 # uncertainty - or are we now doing this that we've moved to using nsims > 0?
 
 # Summed abundance is still needed for proportional abundance below
-abund_region  <- abundance_by_group(sims, by_region = TRUE)
-abund_all_raw <- abundance_by_group(sims, by_region = FALSE)
+abund_region  <- abundance_by_group(sims, by = "region")
+abund_all_raw <- abundance_by_group(sims, by = NULL)
 abund_stat    <- sim_stat_bind(abund_region, abund_all_raw)
 
 a_by_region <- summarise_estimates(abund_stat)
 
 ld_stat <- sim_stat_bind(
-  log_density_by_group(sims, by_region = TRUE),
-  log_density_by_group(sims, by_region = FALSE)
+  log_density_by_group(sims, by = "region"),
+  log_density_by_group(sims, by = NULL)
 )
 ld_lm <- summarise_trend(ld_stat, by = c("time_period", "region"),
                          centre_year = last_historical_year)
@@ -412,7 +412,7 @@ density_summary <- ld_lm |>
     units = "proportional change / year"
   )
 
-ld_all <- log_density_by_group(sims, by_region = FALSE) |>
+ld_all <- log_density_by_group(sims, by = NULL) |>
   summarise_estimates(est_function = mean, probs = c(0.1, 0.9))
 
 # ld_all |>
@@ -425,7 +425,7 @@ ld_all <- log_density_by_group(sims, by_region = FALSE) |>
 #   scale_fill_manual(values = blues[["mid"]]) +
 #   coord_cartesian(expand = FALSE)
 
-ld <- log_density_by_group(sims, by_region = FALSE)            # sim_stat: years x nsim
+ld <- log_density_by_group(sims, by = NULL)            # sim_stat: years x nsim
 ld_summary <- summarise_estimates(ld, est_function = mean, probs = c(0.1, 0.9))
 
 ld_draws <- sim_stat_tibble(ld) |> filter(sim %in% 1:40)  # 35 yrs x 400 sims is small to melt
@@ -450,6 +450,9 @@ ggplot(ld_summary, aes(x = year, y = est)) +
 #| fig-height: 4
 # @Question: best way to propagate uncertainty, since this is a ratio of two estimates? using nsim from same seed comparison does this?
 # - should we be getting the ratio from the nsim values?
+#@TODO - when moving this into dshift (e.g. get_proportional_abundance()),
+#   cli_abort() if n_distinct(sims$grid$region) < 2: with a single region
+#   every proportion is 1 (make_sim_draws() fills region = "all" if missing).
 # Match each region row to its time_period x year "all" total so the ratio is taken draw-by-draw
 idx_all <- match(
   interaction(abund_region$key$time_period, abund_region$key$year, drop = TRUE),
@@ -524,7 +527,7 @@ ggplot(data = p_abund) +
 #| label: get-cog
 cog_stat <- sim_stat_bind(
   abundance_by_group(sims, weighted_cols = c("X", "Y")),
-  abundance_by_group(sims, weighted_cols = c("X", "Y"), by_region = FALSE)
+  abundance_by_group(sims, weighted_cols = c("X", "Y"), by = NULL)
 )
 names(cog_stat$mats) <- c("total_abundance", "x", "y")
 cog_stat$mats$total_abundance <- NULL
@@ -925,8 +928,8 @@ cog_widget
 thresholds <- c(50, 75, 90, 95)
 
 eao_stat <- sim_stat_bind(
-  get_area_occupied_sims(sims, thresholds, by_region = TRUE),
-  get_area_occupied_sims(sims, thresholds, by_region = FALSE)
+  get_area_occupied_sims(sims, thresholds, by = "region"),
+  get_area_occupied_sims(sims, thresholds, by = NULL)
 )
 
 quantile_eao <- summarise_estimates(eao_stat)
@@ -1056,7 +1059,7 @@ area_plots[[3]]
 
 range_edge_quantiles <- c(trailing = 0.05, leading = 0.95)
 
-# by_region = FALSE (default): full domain only, labelled region = "all"
+# by = NULL (default): full domain only, labelled region = "all"
 range_ns_stat <- get_range_edge_sims(sims, rank_var = Y, quantiles = range_edge_quantiles)
 range_ew_stat <- get_range_edge_sims(sims, rank_var = X, quantiles = range_edge_quantiles)
 
@@ -1143,7 +1146,7 @@ edge_summary <- bind_rows(
 # @Question - mean depth, not mean log_depth correct?
 depth_stat <- sim_stat_bind(
   abundance_by_group(sims, weighted_cols = "depth_m"),
-  abundance_by_group(sims, weighted_cols = "depth_m", by_region = FALSE)
+  abundance_by_group(sims, weighted_cols = "depth_m", by = NULL)
 )
 names(depth_stat$mats) <- c("total_abundance", "mean_depth")
 depth_stat$mats$total_abundance <- NULL

@@ -51,11 +51,22 @@ return_density <- function(projections, fit, log = TRUE) {
 #' This function is model agnostic and can take the matrix output from sdmTMB,
 #' tinyVAST, or MCMC draws. #@todo - write test to show model agnostic
 #'
-#' @param prediction_grid The `newdata` grid used to generate `log_density`
-#'   (row order must match `log_density`'s rows) -- one row per cell x
-#'   region x year. Must contain `year`, `area` (km², per region piece for
-#'   split cells), and `region`, the reporting unit indicators are grouped by
-#'   (rename e.g. `NAFOdiv` to `region` before calling).
+#' @param prediction_grid The `newdata` grid passed to `project()` to
+#'   generate `log_density`, unmodified: rows must be in the same order
+#'   (only the row count is checked). Indicators assume one row per
+#'   cell x region x year; any other dimension (e.g. season) must be
+#'   named in `by`, or its rows are summed within each group. Columns
+#'   (rename before calling if needed):
+#'   * `year` (required).
+#'   * `area` (required): km², per region piece for split cells.
+#'   * `region` (optional): the default reporting unit indicators are
+#'     grouped by, e.g. NAFO division. If absent, the whole grid is treated
+#'     as one region, `"all"`, the same label used for `by = NULL`.
+#'   * `cell` (optional): id of the physical grid cell, needed only if some
+#'     cells are split across regions. Split pieces share it, so it is not
+#'     unique per row. [log_density_by_group()] uses it to avoid
+#'     double-counting split cells when they fall into the same group.
+#'   * Other grouping columns (e.g. `stock`) can be added and passed as `by`.
 #' @param log_density Log-scale density matrix, one row per `prediction_grid`
 #'   row and one column per simulation draw. For sdmTMB, this is
 #'   `return_density(projections, fit, log = TRUE)` (the default) -- kept as
@@ -78,11 +89,22 @@ make_sim_draws <- function(prediction_grid, log_density, last_historical_year,
   if (nrow(log_density) != nrow(prediction_grid)) {
     cli::cli_abort("{.arg log_density} must have one row per row of {.arg prediction_grid}.")
   }
-  missing_cols <- setdiff(c("year", "area", "region"), names(prediction_grid))
+  missing_cols <- setdiff(c("year", "area"), names(prediction_grid))
   if (length(missing_cols)) {
     cli::cli_abort("{.arg prediction_grid} is missing column{?s} {.field {missing_cols}}.")
   }
   grid <- prediction_grid
+  if (!"region" %in% names(grid)) {
+    cli::cli_inform(c(
+      "{.arg prediction_grid} has no {.field region} column, so the whole \\
+       grid is treated as one region ({.field region} = {.val all}).",
+      "i" = "Indicators will be calculated for the whole grid, not by region.",
+      "i" = "To report by region, add a {.field region} column to \\
+             {.arg prediction_grid} first, e.g. \\
+             {.code dplyr::rename(grid, region = nafo_division)}."
+    ))
+    grid$region <- "all"
+  }
   grid$time_period <- factor(
     ifelse(grid$year <= last_historical_year, "historical", "forecast"),
     levels = c("historical", "forecast")
@@ -199,7 +221,7 @@ sim_draw_slices <- function(grid, M, sims = 1,
 #' Stack `sim_stat` objects group-wise
 #'
 #' The row-wise analogue of `dplyr::bind_rows()` for `sim_stat` objects --
-#' e.g. combining a by-region call with a full-domain (`by_region = FALSE`)
+#' e.g. combining a by-region call with a full-domain (`by = NULL`)
 #' call into one result, as described in [abundance_by_group()]'s docs.
 #' [group_key()] already labels the full-domain result's `region` as
 #' `"all"`, so no relabelling is needed before binding.
@@ -230,34 +252,40 @@ sim_stat_bind <- function(...) {
 # - This is an open question should we be choosing a season? should be we averaging the year?
 #   - Does it even matter if we only included season as an intercept in the model?
 #   - Would we have enough data to consider this more concretely? - see barn door skate presentation discussion notes
-#@TODO: make grouping variable an argument - so that we can provide more options like season
-#   - making this an argument would propagate into `abundance_by_group`
-
 #' Grouping key for `sim_draws` matrix aggregation (internal)
 #'
 #' `rowsum()` requires single grouping vector; this builds one from
-#' `time_period`/`region`/`year` (collapsing `region` to a constant `"all"`
-#' level for the domain-wide total) plus a lookup table to re-attach the key
-#' columns to `rowsum()`'s output by matching on row name.
+#' `time_period`, the `by` columns and `year` (or `time_period`/`region`/`year`
+#' with `region` collapsed to a constant `"all"` level for the domain-wide
+#' total) plus a lookup table to re-attach the key columns to `rowsum()`'s
+#' output by matching on row name.
 #'
 #' @param grid A `sim_draws$grid` data frame.
-#' @param by_region If `FALSE`, `region` is collapsed to a single `"all"`
-#'   level -- used to compute the full-domain total without duplicating grid
-#'   rows; grouping on a constant column doesn't change the grouping, so the
-#'   result is a `sim_stat` whose `key$region` is always `"all"`, ready to
-#'   `sim_stat_bind()` alongside a `by_region = TRUE` result.
+#' @param by Character vector of `grid` columns to group by, besides
+#'   `time_period` and `year` -- e.g. `"region"` (default), or a coarser
+#'   reporting unit added to the grid such as `"stock"`. `NULL` aggregates
+#'   over the full domain: `region` is collapsed to a single `"all"` level, so
+#'   the result is a `sim_stat` whose `key$region` is always `"all"`, ready to
+#'   `sim_stat_bind()` alongside a `by = "region"` result.
 #'
 #' @return A list with `key` (grouping vector, one entry per grid row),
 #'   `lookup` (unique key-column combinations with a `.key` character label
 #'   matching `rowsum()`'s row names), `key_cols`, `grid` (`grid` with
-#'   `region` collapsed to `"all"` when `by_region = FALSE` -- callers that
+#'   `region` collapsed to `"all"` when `by = NULL` -- callers that
 #'   need row-level, non-key columns alongside the key should subset this,
 #'   not the original `grid`, so they see the same collapsed `region`).
 #'
 #' @keywords internal
-group_key <- function(grid, by_region = TRUE) {
-  if (!by_region) grid$region <- "all"
-  key_cols <- c("time_period", "region", "year")
+group_key <- function(grid, by = "region") {
+  if (is.null(by)) {
+    grid$region <- "all"
+    by <- "region"
+  }
+  missing_cols <- setdiff(by, names(grid))
+  if (length(missing_cols)) {
+    cli::cli_abort("{.arg by} column{?s} {.field {missing_cols}} not found in {.code sims$grid}.")
+  }
+  key_cols <- c("time_period", by, "year")
   key <- interaction(grid[key_cols], drop = TRUE)
   lookup <- unique(grid[key_cols])
   lookup$.key <- as.character(interaction(lookup[key_cols], drop = TRUE))
@@ -266,16 +294,16 @@ group_key <- function(grid, by_region = TRUE) {
 
 #@TODO - this function name isn't very intuitive for all that it does -- make
 #   indicator specific wrapper functions, get_COG, get_weighted_mean: e.g.,:
-# get_total_abundance <- function(sims, by_region = TRUE) {
-#   abundance_by_group(sims, weighted_cols = NULL, by_region = by_region)
+# get_total_abundance <- function(sims, by = "region") {
+#   abundance_by_group(sims, weighted_cols = NULL, by = by)
 # }
 
-# get_centre_of_gravity <- function(sims, by_region = TRUE) {
-#   abundance_by_group(sims, weighted_cols = c("X", "Y"), by_region = by_region)
+# get_centre_of_gravity <- function(sims, by = "region") {
+#   abundance_by_group(sims, weighted_cols = c("X", "Y"), by = by)
 # }
 
-# get_mean_depth <- function(sims, by_region = TRUE) {
-#   abundance_by_group(sims, weighted_cols = "depth_m", by_region = by_region)
+# get_mean_depth <- function(sims, by = "region") {
+#   abundance_by_group(sims, weighted_cols = "depth_m", by = by)
 # }
 
 #' Calculate abundance totals and abundance-weighted means across simulation draws
@@ -290,23 +318,25 @@ group_key <- function(grid, by_region = TRUE) {
 #'   the abundance-weighted mean of (e.g. `c("X", "Y")` for centre of
 #'   gravity, `"depth_m"` for mean depth). `NULL` (default) returns only
 #'   `total_abundance`.
-#' @param by_region If `FALSE`, aggregates over the full domain (`region`
-#'   collapsed to `"all"` in the grouping key, see [group_key()]).
-#'   Call once with `TRUE` and once with `FALSE` and combine with
-#'   [sim_stat_bind()] to get both by-region and full-domain totals in one
-#'   `sim_stat`.
+#' @param by Character vector of `sims$grid` columns to group by besides
+#'   `time_period` and `year` (see [group_key()]): `"region"` (default), a
+#'   coarser unit added to the grid (e.g. `"stock"`), or `NULL` for the full
+#'   domain (`region` collapsed to `"all"`). Call once with `by = "region"` and once with `by = NULL` and combine
+#'   with [sim_stat_bind()] to get both by-region and full-domain totals in
+#'   one `sim_stat`.
 #'
 #' @return A `sim_stat` object: `key` has the grouping columns
-#'   (`time_period`, `region` (if `by_region`), `year`), one row per group;
+#'   (`time_period`, the `by` columns (`region = "all"` if `NULL`), `year`),
+#'   one row per group;
 #'   `mats` has `total_abundance` and one entry per `weighted_cols` column,
 #'   each a `groups x nsim` matrix.
 #'
 #' @export
-abundance_by_group <- function(sims, weighted_cols = NULL, by_region = TRUE) {
+abundance_by_group <- function(sims, weighted_cols = NULL, by = "region") {
   if (!inherits(sims, "sim_draws")) {
     cli::cli_abort("{.arg sims} must be a {.cls sim_draws} object (see {.fn make_sim_draws}).")
   }
-  gk <- group_key(sims$grid, by_region)
+  gk <- group_key(sims$grid, by)
   total <- rowsum(exp(sims$log_abundance), gk$key) # groups x nsim; shared denominator
 
   weighted <- stats::setNames(
@@ -330,30 +360,44 @@ abundance_by_group <- function(sims, weighted_cols = NULL, by_region = TRUE) {
 #'
 #' Cells split across regions (see `01-data-prep`'s N/S WCVI split)
 #' contribute one row per region but keep the parent `cell` id and identical
-#' `log_density` in every half. That's correct for `by_region = TRUE` (each
-#' half legitimately represents that region's share of the cell), but with
-#' `by_region = FALSE` both halves fall into the same domain-wide group and
-#' would otherwise be double-counted in an unweighted per-cell mean -- so the
-#' full-domain case dedupes to one row per physical (`cell`, `year`) first.
+#' `log_density` in every half. Grouped by `region`, each half legitimately
+#' represents that region's share of the cell; but when both halves fall into
+#' the same group (the full domain, or a coarser unit like a stock spanning
+#' both regions) they would be double-counted in an unweighted per-cell mean --
+#' so rows are first deduplicated to one per physical `cell` within each group
+#' (`cell` + grouping columns). This needs the cell id in a column named
+#' `cell`; without one, no deduplication is done, with a warning when `by`
+#' doesn't include `region` and the grid has more than one region.
 #'
 #' @param sims A `sim_draws` object (see [make_sim_draws()]).
-#' @param by_region If `FALSE`, aggregates over the full domain (see
-#'   [group_key()]), deduplicating split cells first (see above).
+#' @param by Character vector of `sims$grid` columns to group by besides
+#'   `time_period` and `year` (see [group_key()]): `"region"` (default), a
+#'   coarser unit added to the grid (e.g. `"stock"`), or `NULL` for the full
+#'   domain (`region` collapsed to `"all"`).
 #'
 #' @return A `sim_stat` object: `key` has the grouping columns; `mats` has a
 #'   single `mean_log_density` entry, a `groups x nsim` matrix.
 #'
 #' @export
-log_density_by_group <- function(sims, by_region = TRUE) {
+log_density_by_group <- function(sims, by = "region") {
   if (!inherits(sims, "sim_draws")) {
     cli::cli_abort("{.arg sims} must be a {.cls sim_draws} object (see {.fn make_sim_draws}).")
   }
-  gk <- group_key(sims$grid, by_region)
+  gk <- group_key(sims$grid, by)
   log_density <- sims$log_density
-  if (!by_region) {
-    keep <- !duplicated(sims$grid[c("cell", "year")])
+  if ("cell" %in% names(gk$grid)) {
+    keep <- !duplicated(gk$grid[c("cell", gk$key_cols)])
     gk$key <- gk$key[keep]
     log_density <- log_density[keep, , drop = FALSE]
+  } else if (!"region" %in% by && dplyr::n_distinct(sims$grid$region) > 1) {
+    # Split halves only share a group when region isn't a grouping column,
+    # and a single-region grid can't have split cells
+    cli::cli_warn(c(
+      "{.code sims$grid} has no {.field cell} column, so if any cells are \\
+       split across regions, they would be double-counted.",
+      "i" = "Add the physical grid-cell id as {.field cell} if any cells \\
+             are split."
+    ))
   }
   total <- rowsum(log_density, gk$key)
   n_g <- as.vector(rowsum(rep(1, nrow(log_density)), gk$key))
@@ -374,21 +418,23 @@ log_density_by_group <- function(sims, by_region = TRUE) {
 #'   (e.g. `Y`, `X`), unquoted.
 #' @param quantiles Named numeric vector of target cumulative-abundance
 #'   quantiles, e.g. `c(trailing = 0.05, leading = 0.95)`.
-#' @param by_region If `TRUE`, computes edges separately per region;
-#'   default `FALSE` matches historical usage (range edge computed over the
-#'   full domain only).
+#' @param by Grouping columns, as in [abundance_by_group()]. Defaults to
+#'   `NULL`, the edges of the full surveyed range, since a range edge is
+#'   usually a whole-population property; use e.g. `by = "stock"` for
+#'   separate edges per population. Grouping by management `region` gives
+#'   the edges of each region's share of the distribution, not range edges.
 #'
-#' @return A `sim_stat` object: `key` has `time_period`, `region` (if
-#'   `by_region`), `year`, `edge`, one row per group x quantile; `mats` has
-#'   a single `{rank_var}_edge` entry, a `nrow(key) x nsim` matrix.
+#' @return A `sim_stat` object: `key` has `time_period`, the `by` columns
+#'   (`region = "all"` if `NULL`), `year`, `edge`, one row per group x
+#'   quantile; `mats` has a single `{rank_var}_edge` entry, a `nrow(key) x nsim` matrix.
 #' @export
-get_range_edge_sims <- function(sims, rank_var, quantiles, by_region = FALSE) {
+get_range_edge_sims <- function(sims, rank_var, quantiles, by = NULL) {
   if (!inherits(sims, "sim_draws")) {
     cli::cli_abort("{.arg sims} must be a {.cls sim_draws} object (see {.fn make_sim_draws}).")
   }
   rank_name <- rlang::as_name(rlang::ensym(rank_var))
   edge_col <- paste0(rank_name, "_edge")
-  gk <- group_key(sims$grid, by_region)
+  gk <- group_key(sims$grid, by)
   nsim <- ncol(sims$log_abundance)
   n_q <- length(quantiles)
   simcols <- paste0("sim", seq_len(nsim))
@@ -421,19 +467,23 @@ get_range_edge_sims <- function(sims, rank_var, quantiles, by_region = FALSE) {
 #' @param sims A `sim_draws` object.
 #' @param thresholds Numeric vector of target cumulative-abundance
 #'   percentages (0-100), e.g. `c(50, 75, 90, 95)`.
-#' @param by_region If `FALSE`, aggregates over the full domain -- see
-#'   [abundance_by_group()] for the [sim_stat_bind()] pattern to combine both.
+#' @param by Character vector of `sims$grid` columns to group by besides
+#'   `time_period` and `year` (see [group_key()]): `"region"` (default), a
+#'   coarser unit added to the grid (e.g. `"stock"`), or `NULL` for the full
+#'   domain (`region` collapsed to `"all"`). See [abundance_by_group()] for
+#'   the [sim_stat_bind()] pattern to combine them.
 #'
-#' @return A `sim_stat` object: `key` has `time_period`, `region` (if
-#'   `by_region`), `year`, `threshold`, one row per group x threshold;
+#' @return A `sim_stat` object: `key` has `time_period`, the `by` columns
+#'   (`region = "all"` if `NULL`), `year`, `threshold`, one row per group x
+#'   threshold;
 #'   `mats` has `area_threshold`, `percent_area_used`, `area_efficiency`,
 #'   each a `nrow(key) x nsim` matrix.
 #' @export
-get_area_occupied_sims <- function(sims, thresholds, by_region = TRUE) {
+get_area_occupied_sims <- function(sims, thresholds, by = "region") {
   if (!inherits(sims, "sim_draws")) {
     cli::cli_abort("{.arg sims} must be a {.cls sim_draws} object (see {.fn make_sim_draws}).")
   }
-  gk <- group_key(sims$grid, by_region)
+  gk <- group_key(sims$grid, by)
   nsim <- ncol(sims$log_density)
 
   per_sim <- purrr::map(seq_len(nsim), function(s) {

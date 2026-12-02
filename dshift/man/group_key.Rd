@@ -4,29 +4,31 @@
 \alias{group_key}
 \title{Grouping key for \code{sim_draws} matrix aggregation (internal)}
 \usage{
-group_key(grid, by_region = TRUE)
+group_key(grid, by = "region")
 }
 \arguments{
 \item{grid}{A \code{sim_draws$grid} data frame.}
 
-\item{by_region}{If \code{FALSE}, \code{region} is collapsed to a single \code{"all"}
-level -- used to compute the full-domain total without duplicating grid
-rows; grouping on a constant column doesn't change the grouping, so the
-result is a \code{sim_stat} whose \code{key$region} is always \code{"all"}, ready to
-\code{sim_stat_bind()} alongside a \code{by_region = TRUE} result.}
+\item{by}{Character vector of \code{grid} columns to group by, besides
+\code{time_period} and \code{year} -- e.g. \code{"region"} (default), or a coarser
+reporting unit added to the grid such as \code{"stock"}. \code{NULL} aggregates
+over the full domain: \code{region} is collapsed to a single \code{"all"} level, so
+the result is a \code{sim_stat} whose \code{key$region} is always \code{"all"}, ready to
+\code{sim_stat_bind()} alongside a \code{by = "region"} result.}
 }
 \value{
 A list with \code{key} (grouping vector, one entry per grid row),
 \code{lookup} (unique key-column combinations with a \code{.key} character label
 matching \code{rowsum()}'s row names), \code{key_cols}, \code{grid} (\code{grid} with
-\code{region} collapsed to \code{"all"} when \code{by_region = FALSE} -- callers that
+\code{region} collapsed to \code{"all"} when \code{by = NULL} -- callers that
 need row-level, non-key columns alongside the key should subset this,
 not the original \code{grid}, so they see the same collapsed \code{region}).
 }
 \description{
 \code{rowsum()} requires single grouping vector; this builds one from
-\code{time_period}/\code{region}/\code{year} (collapsing \code{region} to a constant \code{"all"}
-level for the domain-wide total) plus a lookup table to re-attach the key
-columns to \code{rowsum()}'s output by matching on row name.
+\code{time_period}, the \code{by} columns and \code{year} (or \code{time_period}/\code{region}/\code{year}
+with \code{region} collapsed to a constant \code{"all"} level for the domain-wide
+total) plus a lookup table to re-attach the key columns to \code{rowsum()}'s
+output by matching on row name.
 }
 \keyword{internal}

@@ -4,7 +4,7 @@
 \alias{get_area_occupied_sims}
 \title{Area-occupied / quantile-EAO across simulation draws (matrix-native)}
 \usage{
-get_area_occupied_sims(sims, thresholds, by_region = TRUE)
+get_area_occupied_sims(sims, thresholds, by = "region")
 }
 \arguments{
 \item{sims}{A \code{sim_draws} object.}
@@ -12,12 +12,16 @@ get_area_occupied_sims(sims, thresholds, by_region = TRUE)
 \item{thresholds}{Numeric vector of target cumulative-abundance
 percentages (0-100), e.g. \code{c(50, 75, 90, 95)}.}
 
-\item{by_region}{If \code{FALSE}, aggregates over the full domain -- see
-\code{\link[=abundance_by_group]{abundance_by_group()}} for the \code{\link[=sim_stat_bind]{sim_stat_bind()}} pattern to combine both.}
+\item{by}{Character vector of \code{sims$grid} columns to group by besides
+\code{time_period} and \code{year} (see \code{\link[=group_key]{group_key()}}): \code{"region"} (default), a
+coarser unit added to the grid (e.g. \code{"stock"}), or \code{NULL} for the full
+domain (\code{region} collapsed to \code{"all"}). See \code{\link[=abundance_by_group]{abundance_by_group()}} for
+the \code{\link[=sim_stat_bind]{sim_stat_bind()}} pattern to combine them.}
 }
 \value{
-A \code{sim_stat} object: \code{key} has \code{time_period}, \code{region} (if
-\code{by_region}), \code{year}, \code{threshold}, one row per group x threshold;
+A \code{sim_stat} object: \code{key} has \code{time_period}, the \code{by} columns
+(\code{region = "all"} if \code{NULL}), \code{year}, \code{threshold}, one row per group x
+threshold;
 \code{mats} has \code{area_threshold}, \code{percent_area_used}, \code{area_efficiency},
 each a \verb{nrow(key) x nsim} matrix.
 }
