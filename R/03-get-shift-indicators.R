@@ -10,8 +10,16 @@
 #| label: setup
 #| include: false
 knitr::opts_chunk$set(results = "hide", autodep = TRUE)
+# Update sdmTMB and dshift if GitHub has newer versions (quick if nothing
+# changed). sdmTMB needs the project-type-response branch until it's merged.
+pak::pak(c(
+  "sdmTMB/sdmTMB@project-type-response",
+  "pbs-assess/sdmTMB-DSAF-workflow/dshift"
+), ask = FALSE)
+
 library(dplyr)
-library(sdmTMB) # pak::pkg_install("sdmTMB/sdmTMB@project-type-response")
+library(sdmTMB)
+library(dshift)
 library(ggplot2)
 library(sf)
 library(patchwork)

@@ -2,6 +2,7 @@
 # Also called below via `pkg::`: here, cli, purrr, terra, tidyterra, pacea, gfplot
 library(sf)
 library(ggplot2)
+library(dshift) # pak::pak("pbs-assess/sdmTMB-DSAF-workflow/dshift")
 
 source(here::here("R", "00-settings.R"))
 dir.create(data_raw_dir, showWarnings = FALSE, recursive = TRUE)
@@ -139,8 +140,6 @@ ggplot() +
 # Takeaway - bilinear is probably fine.
 # Caveat: the recorded depth describes the whole tow, but we extract at the
 # tow start. #@question: True?
-source(here::here("R", "functions.R")) # loads dshift (attach_covariate())
-
 sets_depth <- readRDS(file.path(data_gen_dir, "dogfish-syn-wcvi-sets.rds")) |>
   st_as_sf(coords = c("lon_start", "lat_start"), crs = 4326) |>
   attach_covariate(output_filepath, "gebco_simple", method = "simple") |>

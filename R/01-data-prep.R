@@ -13,6 +13,7 @@ knitr::opts_chunk$set(results = "hide")
 # Setup
 library(dplyr)
 library(sdmTMB)
+library(dshift) # pak::pak("pbs-assess/sdmTMB-DSAF-workflow/dshift")
 library(ggplot2)
 library(sf)
 

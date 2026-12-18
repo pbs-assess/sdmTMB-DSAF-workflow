@@ -1,26 +1,18 @@
-# Shift-indicator engine (make_sim_draws(), sim_stat(), summarise_trend(), ...)
-# and attach_covariate() (with the covariate standard in ?attach_covariate)
-# live in the dshift package (./dshift). Loaded from source on every run so the
-# pipeline always uses the dshift in this checkout (no reinstall after pulls or
-# edits). export_all = FALSE mimics an installed package (exports only).
-pkgload::load_all(here::here("dshift"), export_all = FALSE, quiet = TRUE)
+# Shift-indicator functions and attach_covariate() live in the dshift package
+# (./dshift), used here as installed from GitHub, the same as collaborators.
+# To test local edits to ./dshift, run devtools::load_all("dshift") after
+# sourcing this file.
+library(dshift) # pak::pak("pbs-assess/sdmTMB-DSAF-workflow/dshift")
 
-# load_all() runs the working copy, so flag dshift changes that anyone
-# installing from GitHub won't get (uncommitted files, then unpushed commits)
-dshift_local <- c(
-  system2("git", c("-C", here::here(), "status", "--porcelain", "--", "dshift"),
-          stdout = TRUE),
-  suppressWarnings(system2("git", c("-C", here::here(), "log", "--oneline",
-                                    "@{u}..HEAD", "--", "dshift"),
-                           stdout = TRUE, stderr = FALSE))
-)
-if (length(dshift_local)) {
-  cli::cli_inform(c(
-    "!" = "Running dshift with changes that aren't pushed (others won't have them):",
-    dshift_local
+# An installed dshift older than this checkout silently runs old code
+local_version <- read.dcf(here::here("dshift", "DESCRIPTION"), "Version")[[1]]
+if (packageVersion("dshift") < local_version) {
+  cli::cli_warn(c(
+    "Installed dshift {packageVersion('dshift')} is older than ./dshift ({local_version}).",
+    "i" = "Reinstall: {.code pak::pak(\"pbs-assess/sdmTMB-DSAF-workflow/dshift\")}"
   ))
 }
-rm(dshift_local)
+rm(local_version)
 
 #' Shared internal borders between adjacent region polygons
 #' #@todo - I am not sold this is even needed
