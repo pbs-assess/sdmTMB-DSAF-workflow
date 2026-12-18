@@ -1,6 +1,6 @@
 Package: dshift
 Title: Distribution Shift Indicators from sdmTMB Simulation Draws
-Version: 0.0.0.9001
+Version: 0.0.0.9002
 Authors@R:
     person("Jillian", "Dunic", , "jillian.dunic@dfo-mpo.gc.ca", role = c("aut", "cre"))
 Description: Computes distribution-shift indicators (abundance, log density, range edges, area occupied) from posterior simulation draws of sdmTMB projections, using matrix-based calculations. Also summarises estimates and trends across draws, and attaches gridded covariates (e.g. depth, bottom temperature) to survey points and prediction grids.

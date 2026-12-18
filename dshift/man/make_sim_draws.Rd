@@ -34,11 +34,10 @@ double-counting split cells when they fall into the same group.
 
 \item{log_density}{Log-scale density matrix, one row per \code{prediction_grid}
 row and one column per simulation draw. For sdmTMB, this is
-\code{return_density(projections, fit, log = TRUE)} (the default) -- kept as
-the canonical scale here since it's what \code{return_density()} computes
-natively, and since it's cheaper to keep only one scale on a large grid
-than to carry a duplicate natural-scale matrix nobody may need;
-downstream functions \code{exp()} what they need on the fly.}
+\code{log(project(..., type = "response")$est)}. Log is the canonical scale
+here because it's cheaper to keep only one scale on a large grid than to
+carry a duplicate natural-scale matrix nobody may need; downstream
+functions \code{exp()} what they need on the fly.}
 
 \item{last_historical_year}{Last year with survey data; splits
 \code{time_period} into \code{"historical"}/\code{"forecast"}.}

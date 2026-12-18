@@ -1,41 +1,3 @@
-#' Combine `project()` linear predictors into density or log density
-#'
-#' Applies each linear predictor's own `linkinv()` before combining, so this
-#' works for single-linear-predictor models, standard delta models (e.g.
-#' logit + log), and poisson-link delta models alike -- no assumption about
-#' which links were used. For poisson-link families the log-density case
-#' reduces to `est1 + est2` because both components use a log link; for
-#' standard delta models it does not, so the two forms aren't interchangeable.
-#'
-#' Always sums in log space first, then exponentiates only if `log = FALSE`.
-#' For poisson-link delta models both components are unbounded `exp()`
-#' outputs, so their product can overflow to `Inf` even when each component
-#' is individually representable -- computing the product before logging
-#' would lose an otherwise-finite log-density to that overflow.
-#'
-#' @param projections Output of `project()`: an `est1`/`est2` list for delta
-#'   models, or an object with `est` (current sdmTMB) or `est1` for
-#'   single-linear-predictor models.
-#' @param fit A fitted sdmTMB model object.
-#' @param log If `TRUE` (default), return log density. If `FALSE`, return
-#'   density on the natural scale (`exp()` of the log density) -- this can
-#'   legitimately be `Inf` for poisson-link models if the log density itself
-#'   overflows double precision once exponentiated.
-#'
-#' @return A matrix of log-density (or density) draws, one row per `newdata`
-#'   row and one column per `nsim` draw.
-#' @export
-return_density <- function(projections, fit, log = TRUE) {
-  if (isTRUE(fit$family$delta)) {
-    log_density <- log(fit$family[[1]]$linkinv(projections$est1)) +
-      log(fit$family[[2]]$linkinv(projections$est2))
-  } else {
-    est <- if (!is.null(projections$est)) projections$est else projections$est1
-    log_density <- log(fit$family$linkinv(est))
-  }
-  if (log) log_density else exp(log_density)
-}
-
 # Open questions for make_sim_draws() / the sim_draws object:
 # - should last_historical year be an argument? optional?
 # - are optional labels messy?
@@ -69,11 +31,10 @@ return_density <- function(projections, fit, log = TRUE) {
 #'   * Other grouping columns (e.g. `stock`) can be added and passed as `by`.
 #' @param log_density Log-scale density matrix, one row per `prediction_grid`
 #'   row and one column per simulation draw. For sdmTMB, this is
-#'   `return_density(projections, fit, log = TRUE)` (the default) -- kept as
-#'   the canonical scale here since it's what `return_density()` computes
-#'   natively, and since it's cheaper to keep only one scale on a large grid
-#'   than to carry a duplicate natural-scale matrix nobody may need;
-#'   downstream functions `exp()` what they need on the fly.
+#'   `log(project(..., type = "response")$est)`. Log is the canonical scale
+#'   here because it's cheaper to keep only one scale on a large grid than to
+#'   carry a duplicate natural-scale matrix nobody may need; downstream
+#'   functions `exp()` what they need on the fly.
 #' @param last_historical_year Last year with survey data; splits
 #'   `time_period` into `"historical"`/`"forecast"`.
 #' @param type,model_name Optional labels carried through for bookkeeping
