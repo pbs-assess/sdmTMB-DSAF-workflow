@@ -29,8 +29,13 @@ library(kableExtra)
 source(here::here("R", "00-settings.R"))
 source(here::here("R", "functions.R"))
 
-# Subregion colours, named by the grid's `region` values (excludes "all")
-region_colours <- c("WCVI N" = "#0072B2", "WCVI S" = "#D55E00")
+# Set for your model ----------------------------------------------------------
+# Model inputs. Projection settings are set where they're used, each marked
+# "Set for your model" (forecast horizon, prediction grid factors and scaling,
+# cached draws, nsim).
+model_name <- "dogfish-dgg-rw" # fit file in fit_dir, without .rds
+grid_file <- "syn-wcvi-grid.rds" # in data_gen_dir, from demo-00-get-survey-grid.R
+region_colours <- c("WCVI N" = "#0072B2", "WCVI S" = "#D55E00") # named by the grid's `region` values (excludes "all")
 
 #' ## Model and prediction grid {#inputs}
 #'
@@ -38,9 +43,6 @@ region_colours <- c("WCVI N" = "#0072B2", "WCVI S" = "#D55E00")
 
 #+
 #| label: load-model-outputs
-model_name <- "dogfish-dgg-rw"
-# model_name <- "dogfish-dgg"
-# model_name <- "dogfish-tweedie"
 fit_path <- file.path(fit_dir, paste0(model_name, ".rds"))
 fit <- readRDS(fit_path)
 fit
@@ -51,8 +53,8 @@ unique(fit$data$year)
 last_historical_year <- max(fit$data$year) # use for centring so no ambiguity in lm trend intercept
 
 grid_covariates <- readRDS(file.path(model_input_dir, "grid-covariates.rds"))
-check_data_sources(fit = fit, grid_covariates = grid_covariates)
-grid <- readRDS(file.path(data_gen_dir, "syn-wcvi-grid.rds")) # from demo-00-get-survey-grid.R
+# check_data_sources(fit = fit, grid_covariates = grid_covariates)
+grid <- readRDS(file.path(data_gen_dir, grid_file))
 
 # Unmatched regions would otherwise plot silently in grey
 missing_colours <- setdiff(unique(grid$region), names(region_colours))
@@ -60,7 +62,7 @@ if (length(missing_colours) > 0) {
   cli::cli_abort("{.var region_colours} has no colour for region{?s} {.val {missing_colours}}.")
 }
 
-forecast_end_year <- 2040 # maximum projection horizon (if covariate data available)
+forecast_end_year <- 2040 # Set for your model: maximum projection horizon (if covariate data available)
 
 # grid is cell x region; grid_covariates is cell x year, extracted once per
 # whole cell, so both halves of a split cell share covariates but keep their own
@@ -72,6 +74,7 @@ prediction_grid <- grid |>
   left_join(grid_covariates, by = c("cell", "X", "Y"), relationship = "many-to-many") |>
   filter(year >= min(fit$data$year), year <= forecast_end_year) |>
   mutate(
+    # Set for your model: one line per factor and scaled covariate in the formula.
     # Non-spatial factors: same pattern and levels as the predict chunk in 02
     # (survey_abbrev is only an example). A season level should match
     # predict_month (01).
@@ -86,6 +89,11 @@ prediction_grid <- grid |>
 if (max(prediction_grid$year) < forecast_end_year) {
   cli::cli_warn("Covariates end in {max(prediction_grid$year)}; projections stop there, not at {.code forecast_end_year} = {forecast_end_year}.")
 }
+
+# Fail here, not after project(): one row per cell x region x year, and the
+# same total area every year
+# Note: not implemented in dshift version 0.0.0.9002; will add after checks
+# check_prediction_grid(prediction_grid, last_historical_year = last_historical_year)
 
 # Region outlines for map overlays, dissolved from the grid so they follow the
 # grid's edge (not the full management-unit boundary). Indicators use the
@@ -117,6 +125,8 @@ region_layer <- geom_sf(data = region_polys, fill = NA, linewidth = 0.5)
 #' distribution-shape indicators (only total abundance and area efficiency
 #' scale). If season has its own spatial field (SVC) or interacts with other
 #' covariates, the chosen season is the distribution being described.
+#' To report each season instead, keep one row per season and add `season` to `by`
+#' in the indicator functions; `check_prediction_grid()` (not yet in dshift) will stop on repeated rows otherwise.
 #'
 #' * The grid can be historical-only (no years after the last fitted year); see
 #' [Simulated draws](#sim-draws) below.
@@ -189,8 +199,7 @@ region_polys
 sims_re_path <- file.path(model_out_dir, paste0("sims_re-", model_name, "-matrix.rds"))
 sims_fe_path <- file.path(model_out_dir, paste0("sims_fe-", model_name, "-matrix.rds"))
 
-# Use cached sims or rerun them?
-refresh_sims <- TRUE # Change to FALSE if you want to use an existing cache
+refresh_sims <- TRUE # Set for your model: FALSE reuses saved draws for this model_name, if any
 
 # project() aborts when `newdata` has no year after the fit's last year. For a
 # historical-only grid, append one throwaway future row and drop it after.
@@ -215,7 +224,7 @@ if (!refresh_sims && file.exists(sims_re_path)) {
   projections <- project(
     fit,
     newdata = project_grid,
-    nsim = 400,
+    nsim = 400, # Set for your model --> start low to test, e.g., nsim = 5
     sample_fe = FALSE,
     sample_historical_re = TRUE,
     sample_future_re = TRUE,
