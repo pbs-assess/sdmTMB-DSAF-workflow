@@ -55,7 +55,7 @@ model_name <- "dogfish-dgg-rw"
 # model_name <- "dogfish-dgg-ar1"
 fit_path <- file.path(fit_dir, paste0(model_name, ".rds"))
 fit <- readRDS(fit_path)
-remind_model_info(fit)
+fit
 
 last_historical_year <- max(fit$data$year) # use for centring lm trend intercept
 
@@ -67,10 +67,11 @@ proj <- project(
   sample_fe = FALSE,
   sample_historical_re = TRUE,
   sample_future_re = TRUE,
-  offset = rep(0, nrow(prediction_grid))
+  offset = rep(0, nrow(prediction_grid)),
+  type = "response"
 )
 
-proj_mat <- return_density(proj, fit, log = TRUE)
+proj_mat <- log(proj$est)
 sims_re <- make_sim_draws(prediction_grid, proj_mat, last_historical_year,
   type = "re", model_name = model_name)
 

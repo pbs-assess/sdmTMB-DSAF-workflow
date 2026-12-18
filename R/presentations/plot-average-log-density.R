@@ -87,9 +87,10 @@ get_proj_draws <- function(fit, nsim = 400,
       sample_historical_re = sample_historical_re,
       sample_future_re = sample_future_re,
       future_re = future_re,
-      offset = rep(0, nrow(prediction_grid))
-    ) |>
-    return_density(fit, log = TRUE)
+      offset = rep(0, nrow(prediction_grid)),
+      type = "response"
+    )$est |>
+    log()
 
   prediction_grid |>
     mutate(sample_fe = sample_fe,

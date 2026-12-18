@@ -11,7 +11,7 @@
 #| include: false
 knitr::opts_chunk$set(results = "hide", autodep = TRUE)
 library(dplyr)
-library(sdmTMB)
+library(sdmTMB) # pak::pkg_install("sdmTMB/sdmTMB@project-type-response")
 library(ggplot2)
 library(sf)
 library(patchwork)
@@ -181,11 +181,13 @@ region_polys
 sims_re_path <- file.path(model_out_dir, paste0("sims_re-", model_name, "-matrix.rds"))
 sims_fe_path <- file.path(model_out_dir, paste0("sims_fe-", model_name, "-matrix.rds"))
 
+# Use cached sims or rerun them?
+refresh_sims <- TRUE # Change to FALSE if you want to use an existing cache
+
 # project() aborts when `newdata` has no year after the fit's last year. For a
 # historical-only grid, append one throwaway future row and drop it after.
-# Historical draws are sampled before `newdata` is used, so the extra row doesn't
-# change them (checked in NCAM 003-shift-indicators.qmd). Unlike
-# predict(nsim = ...), this keeps est1/est2 separate for delta models.
+# Historical draws come from the fit alone, not `newdata`, so the extra row
+# doesn't change them.
 has_future <- any(prediction_grid$year > last_historical_year)
 project_grid <- if (has_future) {
   prediction_grid
@@ -195,7 +197,10 @@ project_grid <- if (has_future) {
   bind_rows(prediction_grid, dummy)
 }
 
-if (file.exists(sims_re_path)) {
+# type = "response" returns the expected density (rows x nsim). For delta models
+# it combines both components and includes any family-specific correction (e.g.
+# phi for the truncated negative binomials), as predict(type = "response") does.
+if (!refresh_sims && file.exists(sims_re_path)) {
   sims_re <- readRDS(sims_re_path)
 } else {
   set.seed(2026) # @Question - should we have set seed in project.sdmTMB?
@@ -206,24 +211,21 @@ if (file.exists(sims_re_path)) {
     sample_fe = FALSE,
     sample_historical_re = TRUE,
     sample_future_re = TRUE,
-    offset = rep(0, nrow(project_grid))
-  )
-  meep()
-  projections <- lapply(
-    projections[intersect(c("est", "est1", "est2"), names(projections))],
-    \(m) m[seq_len(nrow(prediction_grid)), , drop = FALSE]
-  )
+    offset = rep(0, nrow(project_grid)),
+    type = "response"
+  )$est
+  projections <- projections[seq_len(nrow(prediction_grid)), , drop = FALSE]
 
   sims_re <- make_sim_draws(
     prediction_grid,
-    return_density(projections, fit, log = TRUE),
+    log(projections),
     last_historical_year,
     type = "re", model_name = model_name
   )
   saveRDS(sims_re, sims_re_path)
 }
 
-# if (file.exists(sims_fe_path)) {
+# if (!refresh_sims && file.exists(sims_fe_path)) {
 #   sims_fe <- readRDS(sims_fe_path)
 # } else {
 #   set.seed(2026)
@@ -235,17 +237,14 @@ if (file.exists(sims_re_path)) {
 #     sample_historical_re = TRUE,
 #     sample_future_re = TRUE,
 #     future_re = "fix",
-#     offset = rep(0, nrow(project_grid))
-#   )
-#   meep()
-#   projections_fe <- lapply(
-#     projections_fe[intersect(c("est", "est1", "est2"), names(projections_fe))],
-#     \(m) m[seq_len(nrow(prediction_grid)), , drop = FALSE]
-#   )
+#     offset = rep(0, nrow(project_grid)),
+#     type = "response"
+#   )$est
+#   projections_fe <- projections_fe[seq_len(nrow(prediction_grid)), , drop = FALSE]
 #
 #   sims_fe <- make_sim_draws(
 #     prediction_grid,
-#     return_density(projections_fe, fit, log = TRUE),
+#     log(projections_fe),
 #     last_historical_year,
 #     type = "fe", model_name = model_name
 #   )

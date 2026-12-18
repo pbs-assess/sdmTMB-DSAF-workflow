@@ -39,13 +39,14 @@ projections <- project(
   sample_fe = FALSE,
   sample_historical_re = TRUE,
   sample_future_re = TRUE,
-  offset = rep(0, nrow(prediction_grid))
+  offset = rep(0, nrow(prediction_grid)),
+  type = "response"
 )
 
 # ---- OLD path (functions-legacy.R: make_sims_df + long-format group_by/summarise) ----
 
 time_old <- system.time({
-log_density <- return_density(projections, fit, log = TRUE)
+log_density <- log(projections$est)
 sims_old <- make_sims_df(prediction_grid, log_density, last_historical_year)
 
 a_by_sim_old <- sims_old |>
@@ -117,7 +118,7 @@ range_edge_EW_by_sim_old <- sims_old |>
 # ---- NEW path (functions.R: make_sim_draws + matrix-native engine) ----
 
 time_new <- system.time({
-log_density <- return_density(projections, fit, log = TRUE)
+log_density <- log(projections$est)
 sims_new <- make_sim_draws(prediction_grid, log_density, last_historical_year)
 
 abund_region_new <- abundance_by_group(sims_new)

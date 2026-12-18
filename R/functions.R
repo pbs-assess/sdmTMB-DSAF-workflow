@@ -5,13 +5,22 @@
 # edits). export_all = FALSE mimics an installed package (exports only).
 pkgload::load_all(here::here("dshift"), export_all = FALSE, quiet = TRUE)
 
-meep <- function(user = "jilliandunic", ...) {
-  current_user <- Sys.info()['user']
-
-  if (current_user == user) {
-    beepr::beep(...)
-  }
+# load_all() runs the working copy, so flag dshift changes that anyone
+# installing from GitHub won't get (uncommitted files, then unpushed commits)
+dshift_local <- c(
+  system2("git", c("-C", here::here(), "status", "--porcelain", "--", "dshift"),
+          stdout = TRUE),
+  suppressWarnings(system2("git", c("-C", here::here(), "log", "--oneline",
+                                    "@{u}..HEAD", "--", "dshift"),
+                           stdout = TRUE, stderr = FALSE))
+)
+if (length(dshift_local)) {
+  cli::cli_inform(c(
+    "!" = "Running dshift with changes that aren't pushed (others won't have them):",
+    dshift_local
+  ))
 }
+rm(dshift_local)
 
 #' Shared internal borders between adjacent region polygons
 #' #@todo - I am not sold this is even needed

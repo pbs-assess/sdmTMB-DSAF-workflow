@@ -105,7 +105,6 @@ if (FALSE) {
       control = sdmTMBcontrol(collapse_spatial_variance = TRUE),
       silent = FALSE
     )
-  meep()
   sanity(fit_dln_ar1)
   structure(fit_dln_ar1, data_sources = data_sources) |> saveRDS(file.path(fit_dir, "dogfish-dln-ar1.rds"))
 
